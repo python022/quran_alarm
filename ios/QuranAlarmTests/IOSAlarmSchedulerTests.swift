@@ -66,7 +66,7 @@ final class IOSAlarmSchedulerTests: XCTestCase {
 
     func testScheduleSnoozeOnRepeatingAlarmPreservesWeeklyTriggers() {
         let center = MockUserNotificationCenter()
-        var cal = AlarmItem.gregorianCalendar()
+        let cal = AlarmItem.gregorianCalendar()
         var comps = DateComponents(year: 2026, month: 11, day: 28, hour: 5, minute: 0, second: 15)
         comps.calendar = cal
         let now = cal.date(from: comps)!
@@ -91,7 +91,7 @@ final class IOSAlarmSchedulerTests: XCTestCase {
     func testCancelFollowUpsRemovesFollowUpsWhileKeepingPrimaryRepeatingTriggers() {
         let center = MockUserNotificationCenter()
         // Outside 95s window: 04:00
-        var cal = AlarmItem.gregorianCalendar()
+        let cal = AlarmItem.gregorianCalendar()
         let now = cal.date(from: DateComponents(year: 2026, month: 11, day: 28, hour: 4, minute: 0, second: 0))!
         let scheduler = IOSAlarmSchedulerImpl(center: center, isUITestMode: false, nowProvider: { now })
 
@@ -116,7 +116,7 @@ final class IOSAlarmSchedulerTests: XCTestCase {
 
     func testPostTrigger95SecondWindowSchedulesTomorrowNonRepeatingFollowUps() {
         let center = MockUserNotificationCenter()
-        var cal = AlarmItem.gregorianCalendar()
+        let cal = AlarmItem.gregorianCalendar()
         // 25 seconds after 05:00 on Saturday Nov 28, 2026
         let now = cal.date(from: DateComponents(year: 2026, month: 11, day: 28, hour: 5, minute: 0, second: 25))!
         let scheduler = IOSAlarmSchedulerImpl(center: center, isUITestMode: false, nowProvider: { now })

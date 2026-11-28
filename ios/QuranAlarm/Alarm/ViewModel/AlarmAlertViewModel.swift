@@ -114,6 +114,11 @@ public final class AlarmAlertViewModel: ObservableObject {
         loadPageTask?.cancel()
     }
 
+    public func cancelPendingTasks() {
+        initializeTask?.cancel()
+        loadPageTask?.cancel()
+    }
+
     public func initialize(
         alarmId: Int,
         alarmLabel: String,
@@ -129,6 +134,23 @@ public final class AlarmAlertViewModel: ObservableObject {
         initializeTask?.cancel()
         loadPageTask?.cancel()
         visitedLineByPage.removeAll()
+
+        let prelimStart = min(max(rawStartPage, 1), 604)
+        let prelimCount = max(rawPageCount, 1)
+        uiState.alarmId = alarmId
+        uiState.alarmLabel = alarmLabel
+        uiState.startPage = prelimStart
+        uiState.endPage = QuranStructure.computeEndPage(startPage: prelimStart, pageCount: prelimCount)
+        uiState.pageCount = prelimCount
+        uiState.currentPage = prelimStart
+        uiState.isSnoozeEnabled = isSnoozeEnabled
+        if let initialStageOverride {
+            uiState.stage = initialStageOverride
+        }
+        uiState.wirdSurahNumber = wirdSurahNumber
+        uiState.startAyah = startAyah
+        uiState.dailyAyahCount = dailyAyahCount
+        uiState.isDismissedOrSnoozed = false
         uiState.isLoading = true
 
         initializeTask = Task { [weak self] in

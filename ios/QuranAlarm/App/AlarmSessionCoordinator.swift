@@ -214,6 +214,7 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
     }
 
     public func finishSession() {
+        activeAlertViewModel?.cancelPendingTasks()
         audioManager.stopAlarm()
         sessionStore.clearSession()
         UIApplication.shared.isIdleTimerDisabled = false
