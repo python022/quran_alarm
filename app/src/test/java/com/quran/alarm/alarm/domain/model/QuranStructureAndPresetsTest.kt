@@ -89,4 +89,12 @@ class QuranStructureAndPresetsTest {
         assertTrue(search("ال عمران").contains("آل عمران"))
         assertTrue(search("التوبه").contains("التوبة"))
     }
+
+    @Test
+    fun normalizeArabicDigits_convertsEasternArabicNumeralsToAscii() {
+        assertEquals("293", com.quran.alarm.ui.AlarmUiFormatters.normalizeDigitsToAscii("٢٩٣"))
+        assertEquals("056", com.quran.alarm.ui.AlarmUiFormatters.normalizeDigitsToAscii("۰۵۶"))
+        assertEquals("18", com.quran.alarm.ui.components.normalizeArabicForSearch("١٨"))
+        assertEquals("293", com.quran.alarm.ui.components.normalizeArabicForSearch("٢٩٣"))
+    }
 }

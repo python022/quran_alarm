@@ -358,11 +358,8 @@ object QuranStructure {
         val safeDaily = dailyAyahs.coerceIn(1, surah.ayahCount)
         val remaining = surah.ayahCount - safeStart + 1
         val days = Math.ceil(remaining.toDouble() / safeDaily.toDouble()).toInt()
-        val percentage = if (surah.ayahCount <= 1) {
-            0f
-        } else {
-            ((safeStart - 1).toFloat() / surah.ayahCount.toFloat()) * 100f
-        }
+        val denominator = maxOf(surah.ayahCount - 1, 1)
+        val percentage = ((safeStart - 1).toFloat() / denominator.toFloat()) * 100f
         val summary = if (remaining <= safeDaily) {
             "اليوم إتمام سورة ${surah.nameArabic} بإذن الله!"
         } else {

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 public struct ModernIslamicTimePickerCard: View {
     @Binding public var hour12: Int
@@ -6,6 +7,9 @@ public struct ModernIslamicTimePickerCard: View {
     @Binding public var isAm: Bool
 
     private let posixLocale = Locale(identifier: "en_US_POSIX")
+    private let hours = Array(1...12)
+    private let minutes = Array(0...59)
+    private let periods = [true, false]
 
     public init(hour12: Binding<Int>, minute: Binding<Int>, isAm: Binding<Bool>) {
         self._hour12 = hour12
@@ -35,53 +39,47 @@ public struct ModernIslamicTimePickerCard: View {
             // Outer row stays RTL; only numeric digits container (hour : minute) is forced LTR
             HStack(spacing: 10) {
                 HStack(spacing: 4) {
-                    Picker("الساعة", selection: $hour12) {
-                        ForEach(1...12, id: \.self) { h in
-                            Text(String(format: "%02d", locale: posixLocale, h))
-                                .font(QuranTypography.cairo(26, weight: .bold))
-                                .foregroundColor(QuranColors.textPrimary)
-                                .tag(h)
-                        }
+                    CairoWheelPicker(
+                        items: hours,
+                        selection: $hour12,
+                        height: 132,
+                        fontSize: 24,
+                        fontWeight: .bold,
+                        rowHeight: 38,
+                        accessibilityIdentifier: "hour_wheel_picker"
+                    ) { h in
+                        String(format: "%02d", locale: posixLocale, h)
                     }
-                    .pickerStyle(.wheel)
-                    .frame(height: 132)
-                    .clipped()
-                    .accessibilityIdentifier("hour_wheel_picker")
 
                     Text(":")
                         .font(QuranTypography.cairo(28, weight: .bold))
                         .foregroundColor(QuranColors.ctaBg)
 
-                    Picker("الدقيقة", selection: $minute) {
-                        ForEach(0...59, id: \.self) { m in
-                            Text(String(format: "%02d", locale: posixLocale, m))
-                                .font(QuranTypography.cairo(26, weight: .bold))
-                                .foregroundColor(QuranColors.textPrimary)
-                                .tag(m)
-                        }
+                    CairoWheelPicker(
+                        items: minutes,
+                        selection: $minute,
+                        height: 132,
+                        fontSize: 24,
+                        fontWeight: .bold,
+                        rowHeight: 38,
+                        accessibilityIdentifier: "minute_wheel_picker"
+                    ) { m in
+                        String(format: "%02d", locale: posixLocale, m)
                     }
-                    .pickerStyle(.wheel)
-                    .frame(height: 132)
-                    .clipped()
-                    .accessibilityIdentifier("minute_wheel_picker")
                 }
                 .environment(\.layoutDirection, .leftToRight)
                 .frame(maxWidth: .infinity)
 
-                Picker("الفترة", selection: $isAm) {
-                    Text("ص")
-                        .font(QuranTypography.cairo(20, weight: .bold))
-                        .foregroundColor(QuranColors.textPrimary)
-                        .tag(true)
-                    Text("م")
-                        .font(QuranTypography.cairo(20, weight: .bold))
-                        .foregroundColor(QuranColors.textPrimary)
-                        .tag(false)
-                }
-                .pickerStyle(.wheel)
-                .frame(width: 72, height: 132)
-                .clipped()
-                .accessibilityIdentifier("ampm_wheel_picker")
+                CairoWheelPicker(
+                    items: periods,
+                    selection: $isAm,
+                    height: 132,
+                    fontSize: 19,
+                    fontWeight: .bold,
+                    rowHeight: 38,
+                    accessibilityIdentifier: "ampm_wheel_picker"
+                ) { $0 ? "ص" : "م" }
+                .frame(width: 72)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
@@ -99,7 +97,7 @@ public struct ModernIslamicTimePickerCard: View {
     }
 }
 
-/// Reusable compact wheel picker matching Android VerticalWheelPicker.
+/// Reusable compact wheel picker rendered with genuine Cairo UIFont rows inside UIPickerView.
 public struct QuranWheelPicker<Item: Hashable>: View {
     public let items: [Item]
     @Binding public var selection: Item
@@ -122,31 +120,125 @@ public struct QuranWheelPicker<Item: Hashable>: View {
     }
 
     public var body: some View {
-        ZStack {
-            Picker("", selection: $selection) {
-                ForEach(items, id: \.self) { item in
-                    Text(itemLabel(item))
-                        .font(QuranTypography.cairo(fontSize, weight: .semibold))
-                        .foregroundColor(QuranColors.textPrimary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .tag(item)
-                }
-            }
-            .pickerStyle(.wheel)
-            .labelsHidden()
-            .frame(height: height)
-            .clipped()
+        CairoWheelPicker(
+            items: items,
+            selection: $selection,
+            height: height,
+            fontSize: fontSize,
+            fontWeight: .semibold,
+            rowHeight: 36,
+            itemLabel: itemLabel
+        )
+    }
+}
 
-            VStack(spacing: 40) {
-                Rectangle()
-                    .fill(QuranColors.activePillBorder.opacity(0.45))
-                    .frame(height: 1)
-                Rectangle()
-                    .fill(QuranColors.activePillBorder.opacity(0.45))
-                    .frame(height: 1)
+private struct CairoWheelPicker<Item: Hashable>: UIViewRepresentable {
+    let items: [Item]
+    @Binding var selection: Item
+    let height: CGFloat
+    let fontSize: CGFloat
+    let fontWeight: UIFont.Weight
+    let rowHeight: CGFloat
+    var accessibilityIdentifier: String? = nil
+    let itemLabel: (Item) -> String
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(items: items, selection: $selection, fontSize: fontSize, fontWeight: fontWeight, rowHeight: rowHeight, itemLabel: itemLabel)
+    }
+
+    func makeUIView(context: Context) -> UIPickerView {
+        let picker = UIPickerView()
+        picker.dataSource = context.coordinator
+        picker.delegate = context.coordinator
+        picker.backgroundColor = .clear
+        picker.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        if let accessibilityIdentifier {
+            picker.accessibilityIdentifier = accessibilityIdentifier
+        }
+        if let index = items.firstIndex(of: selection) {
+            picker.selectRow(index, inComponent: 0, animated: false)
+        }
+        return picker
+    }
+
+    func updateUIView(_ pickerView: UIPickerView, context: Context) {
+        let itemsChanged = context.coordinator.items != items
+        context.coordinator.items = items
+        context.coordinator.selection = $selection
+        context.coordinator.fontSize = fontSize
+        context.coordinator.fontWeight = fontWeight
+        context.coordinator.rowHeight = rowHeight
+        context.coordinator.itemLabel = itemLabel
+
+        if itemsChanged {
+            pickerView.reloadAllComponents()
+        }
+        if let index = items.firstIndex(of: selection),
+           pickerView.selectedRow(inComponent: 0) != index {
+            pickerView.selectRow(index, inComponent: 0, animated: false)
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIPickerView, context: Context) -> CGSize {
+        CGSize(width: proposal.width ?? uiView.intrinsicContentSize.width, height: height)
+    }
+
+    final class Coordinator: NSObject, UIPickerViewDataSource, UIPickerViewDelegate {
+        var items: [Item]
+        var selection: Binding<Item>
+        var fontSize: CGFloat
+        var fontWeight: UIFont.Weight
+        var rowHeight: CGFloat
+        var itemLabel: (Item) -> String
+
+        init(
+            items: [Item],
+            selection: Binding<Item>,
+            fontSize: CGFloat,
+            fontWeight: UIFont.Weight,
+            rowHeight: CGFloat,
+            itemLabel: @escaping (Item) -> String
+        ) {
+            self.items = items
+            self.selection = selection
+            self.fontSize = fontSize
+            self.fontWeight = fontWeight
+            self.rowHeight = rowHeight
+            self.itemLabel = itemLabel
+        }
+
+        func numberOfComponents(in pickerView: UIPickerView) -> Int {
+            1
+        }
+
+        func pickerView(_ pickerView: UIPickerView, numberOfRowsInComponent component: Int) -> Int {
+            items.count
+        }
+
+        func pickerView(_ pickerView: UIPickerView, rowHeightForComponent component: Int) -> CGFloat {
+            rowHeight
+        }
+
+        func pickerView(_ pickerView: UIPickerView, viewForRow row: Int, forComponent component: Int, reusing view: UIView?) -> UIView {
+            let label = (view as? UILabel) ?? UILabel()
+            let availableWidth = max(pickerView.bounds.width - 16, 48)
+            label.frame = CGRect(x: 0, y: 0, width: availableWidth, height: rowHeight)
+            label.text = items.indices.contains(row) ? itemLabel(items[row]) : ""
+            label.font = QuranTypography.uiFont(size: fontSize, weight: fontWeight)
+            label.textColor = UIColor(QuranColors.textPrimary)
+            label.textAlignment = .center
+            label.adjustsFontSizeToFitWidth = true
+            label.minimumScaleFactor = 0.78
+            label.lineBreakMode = .byTruncatingTail
+            return label
+        }
+
+        func pickerView(_ pickerView: UIPickerView, didSelectRow row: Int, inComponent component: Int) {
+            guard items.indices.contains(row) else { return }
+            let picked = items[row]
+            if selection.wrappedValue != picked {
+                selection.wrappedValue = picked
             }
-            .allowsHitTesting(false)
         }
     }
 }

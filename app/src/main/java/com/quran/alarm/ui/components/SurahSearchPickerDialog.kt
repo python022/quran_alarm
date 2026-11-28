@@ -50,6 +50,8 @@ internal fun normalizeArabicForSearch(input: String): String {
     for (ch in input) {
         when (ch) {
             in '\u064B'..'\u065F', '\u0670', '\u0640' -> Unit
+            in '\u0660'..'\u0669' -> sb.append(('0'.code + (ch.code - 0x0660)).toChar())
+            in '\u06F0'..'\u06F9' -> sb.append(('0'.code + (ch.code - 0x06F0)).toChar())
             'أ', 'إ', 'آ', 'ٱ' -> sb.append('ا')
             'ة' -> sb.append('ه')
             'ى' -> sb.append('ي')

@@ -211,6 +211,37 @@ public struct AlarmItem: Codable, Identifiable, Equatable {
         QuranStructure.computeEndPage(startPage: startPage, pageCount: pageCount)
     }
 
+    /// Returns a bounds-clamped copy suitable for safe persistence and scheduling.
+    public func sanitized() -> AlarmItem {
+        let safeSurah = wirdSurahNumber.map { min(max($0, 1), QuranStructure.totalSurahs) }
+        let maxAyahs = safeSurah.map { QuranStructure.getSurahByNumber($0).ayahCount }
+        let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let safeLabel = String((trimmedLabel.isEmpty ? "ورد القرآن الكريم" : trimmedLabel).prefix(Self.maxLabelLength))
+        let safeTargetPage = min(max(targetPage, 1), QuranStructure.totalPages)
+        let safeStartPage = min(max(startPage, 1), QuranStructure.totalPages)
+        return AlarmItem(
+            id: max(id, 0),
+            hour: min(max(hour, 0), 23),
+            minute: min(max(minute, 0), 59),
+            repeatDays: Set(repeatDays.filter { (1...7).contains($0) }),
+            isEnabled: isEnabled,
+            isVibrationEnabled: isVibrationEnabled,
+            label: safeLabel,
+            targetPage: safeTargetPage,
+            startPage: safeStartPage,
+            pageCount: min(max(pageCount, 1), QuranStructure.totalPages),
+            volumeLevel: min(max(volumeLevel, 1), 100),
+            soundUri: soundUri,
+            explicitTriggerMillis: explicitTriggerMillis,
+            snoozeTriggerMillis: snoozeTriggerMillis,
+            isSequential: isSequential,
+            soundTitle: soundTitle,
+            wirdSurahNumber: safeSurah,
+            startAyah: maxAyahs.flatMap { maxA in startAyah.map { min(max($0, 1), maxA) } },
+            dailyAyahCount: maxAyahs.flatMap { maxA in dailyAyahCount.map { min(max($0, 1), maxA) } }
+        )
+    }
+
     public func copyWith(
         id: Int? = nil,
         hour: Int? = nil,

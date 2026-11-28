@@ -404,11 +404,11 @@ struct WirdLivePreviewBox: View {
                     startAyah: safeStart,
                     dailyAyahCount: safeDaily
                 ) ?? safeStart
-                let remaining = sameSurah.ayahCount - safeStart + 1
-                let daysToFinish = Int(ceil(Double(remaining) / Double(safeDaily)))
-                let ayahForecastText = remaining <= safeDaily
-                    ? "اليوم إتمام سورة \(sameSurah.nameArabic) بإذن الله!"
-                    : "إتمام سورة \(sameSurah.nameArabic) خلال \(AlarmUiFormatters.formatDaysCount(daysToFinish)) (\(AlarmUiFormatters.formatAyahsCount(remaining)) متبقية)"
+                let surahForecast = QuranStructure.calculateSurahWirdForecast(
+                    surahNumber: selectedStartSurah,
+                    startAyah: safeStart,
+                    dailyAyahs: safeDaily
+                )
                 let estimatedTime = AlarmUiFormatters.formatEstimatedReadingTime(
                     pageCount: calculatedPageCount,
                     ayahCount: safeDaily,
@@ -424,7 +424,7 @@ struct WirdLivePreviewBox: View {
                 Text("⏱ الوقت التقريبي للقراءة: \(estimatedTime)")
                     .font(QuranTypography.cairo(12, weight: .medium))
                     .foregroundColor(QuranColors.activePillText)
-                Text(ayahForecastText)
+                Text(surahForecast.forecastSummary)
                     .font(QuranTypography.cairo(12, weight: .regular))
                     .foregroundColor(QuranColors.goldBadgeText)
             } else {
@@ -559,6 +559,11 @@ struct AlarmAudioAndSoundSection: View {
                             .stroke(QuranColors.borderSubtle, lineWidth: 1)
                     )
                 }
+
+                Text("ملاحظة: يعتمد صوت المنبه على مستوى صوت الجهاز، وتُشغّل النغمات المخصصة لأول 28 ثانية على شاشة القفل وكاملةً داخل التطبيق.")
+                    .font(QuranTypography.cairo(11, weight: .regular))
+                    .foregroundColor(QuranColors.textSecondary)
+                    .lineSpacing(2)
             }
             .padding(12)
             .background(QuranColors.bgElevated)
@@ -639,22 +644,15 @@ struct RepeatSelectionContent: View {
 
 struct LabelSelectionContent: View {
     @Binding var label: String
-    let onPresetSelected: (String) -> Void
-
-    private let presets = [
-        "صلاة الفجر والورد القرآني",
-        "قيام الليل والورد القرآني",
-        "سورة الملك قبل النوم",
-        "سورة الكهف الجمعة"
-    ]
+    let onPresetSelected: (AlarmLabelPreset) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             FlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
-                ForEach(presets, id: \.self) { preset in
+                ForEach(AlarmLabelPreset.allPresets) { preset in
                     QuranSelectablePill(
-                        text: preset,
-                        selected: label == preset,
+                        text: preset.title,
+                        selected: label == preset.title,
                         fontSize: 12,
                         onClick: { onPresetSelected(preset) }
                     )

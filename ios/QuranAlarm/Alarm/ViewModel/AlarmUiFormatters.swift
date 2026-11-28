@@ -4,6 +4,25 @@ import Foundation
 public enum AlarmUiFormatters {
     private static let posixLocale = Locale(identifier: "en_US_POSIX")
 
+    /// Converts Eastern Arabic (`٠-٩`) and Extended Arabic-Indic (`۰-۹`) numerals to ASCII `0-9`.
+    public static func normalizeDigitsToASCII(_ input: String) -> String {
+        var result = ""
+        result.reserveCapacity(input.count)
+        for scalar in input.unicodeScalars {
+            let v = scalar.value
+            if (0x0660...0x0669).contains(v) {
+                let ascii = UnicodeScalar(0x0030 + (v - 0x0660))!
+                result.unicodeScalars.append(ascii)
+            } else if (0x06F0...0x06F9).contains(v) {
+                let ascii = UnicodeScalar(0x0030 + (v - 0x06F0))!
+                result.unicodeScalars.append(ascii)
+            } else {
+                result.unicodeScalars.append(scalar)
+            }
+        }
+        return result
+    }
+
     public static let dayNames: [Int: String] = [
         AlarmItem.saturday: "السبت",
         AlarmItem.sunday: "الأحد",

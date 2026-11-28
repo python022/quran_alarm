@@ -84,6 +84,12 @@ final class QuranStructureAndWirdTests: XCTestCase {
         XCTAssertEqual(forecast2.totalPagesRemaining, 302)
         XCTAssertEqual(forecast2.daysToComplete, 31)
         XCTAssertEqual(forecast2.progressPercentage, 50.0, accuracy: 0.1)
+
+        let surahStart = QuranStructure.calculateSurahWirdForecast(surahNumber: 67, startAyah: 1, dailyAyahs: 5)
+        XCTAssertEqual(surahStart.progressPercentage, 0, accuracy: 0.01)
+
+        let surahEnd = QuranStructure.calculateSurahWirdForecast(surahNumber: 67, startAyah: 30, dailyAyahs: 5)
+        XCTAssertEqual(surahEnd.progressPercentage, 100.0, accuracy: 0.01)
     }
 
     func testSingleSurahAyahModeAdvancesClampsAndWraps() {

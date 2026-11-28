@@ -361,9 +361,8 @@ public enum QuranStructure {
         let safeDaily = min(max(dailyAyahs, 1), surah.ayahCount)
         let remaining = surah.ayahCount - safeStart + 1
         let days = Int(ceil(Double(remaining) / Double(safeDaily)))
-        let percentage: Float = surah.ayahCount <= 1
-            ? 0
-            : (Float(safeStart - 1) / Float(surah.ayahCount)) * 100.0
+        let denominator = max(surah.ayahCount - 1, 1)
+        let percentage = (Float(safeStart - 1) / Float(denominator)) * 100.0
 
         let summary: String
         if remaining <= safeDaily {

@@ -198,7 +198,7 @@ public struct AlarmAlertView: View {
                         activeLine: state.activeLine,
                         onLineClicked: { line in
                             if !state.isLoading {
-                                viewModel.onLineClicked(line)
+                                viewModel.onLineClicked(line, allowDirectJump: false)
                             }
                         }
                     )

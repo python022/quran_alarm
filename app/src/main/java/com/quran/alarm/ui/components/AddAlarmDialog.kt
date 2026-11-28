@@ -49,12 +49,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -71,11 +68,10 @@ import androidx.core.content.ContextCompat
 import com.quran.alarm.alarm.audio.SmartAlarmAudioManager
 import com.quran.alarm.alarm.data.storage.CustomSoundStorage
 import com.quran.alarm.alarm.domain.model.AlarmItem
-import com.quran.alarm.alarm.domain.model.AlarmSoundPresets
 import com.quran.alarm.alarm.domain.model.QuranStructure
-import com.quran.alarm.alarm.domain.model.WirdSelectionMode
 import com.quran.alarm.alarm.service.AlarmAlertIntentFactory
 import com.quran.alarm.alarm.service.AlarmForegroundService
+import com.quran.alarm.alarm.ui.viewmodel.AddEditAlarmStateHolder
 import com.quran.alarm.quran.data.AyahInfoDatabase
 import com.quran.alarm.ui.AlarmUiFormatters
 import com.quran.alarm.ui.theme.QuranColors
@@ -94,96 +90,15 @@ fun AddEditAlarmScreen(
     onSave: (AlarmItem) -> Unit,
     onDelete: ((Int) -> Unit)? = null
 ) {
-    val isEditMode = alarmToEdit != null
     val context = LocalContext.current
     val screenKey = alarmToEdit?.id ?: -1
 
-    val initialHour24 = alarmToEdit?.hour ?: 5
-    var hour12 by rememberSaveable(screenKey) { mutableIntStateOf(AlarmUiFormatters.getHour12(initialHour24)) }
-    var minute by rememberSaveable(screenKey) { mutableIntStateOf(alarmToEdit?.minute ?: 0) }
-    var isAm by rememberSaveable(screenKey) { mutableStateOf(AlarmUiFormatters.isAm(initialHour24)) }
-    val intSetSaver = remember {
-        listSaver<Set<Int>, Int>(
-            save = { it.toList() },
-            restore = { it.toSet() }
-        )
+    val holder = rememberSaveable(
+        screenKey,
+        saver = AddEditAlarmStateHolder.saver(alarmToEdit, existingAlarmIds)
+    ) {
+        AddEditAlarmStateHolder(alarmToEdit = alarmToEdit, existingAlarmIds = existingAlarmIds)
     }
-    var repeatDays by rememberSaveable(screenKey, stateSaver = intSetSaver) {
-        mutableStateOf(
-            alarmToEdit?.repeatDays ?: setOf(
-                Calendar.SUNDAY, Calendar.MONDAY, Calendar.TUESDAY, Calendar.WEDNESDAY,
-                Calendar.THURSDAY, Calendar.FRIDAY, Calendar.SATURDAY
-            )
-        )
-    }
-    var isVibrate by rememberSaveable(screenKey) { mutableStateOf(alarmToEdit?.isVibrationEnabled ?: true) }
-    var label by rememberSaveable(screenKey) { mutableStateOf(alarmToEdit?.label ?: "صلاة الفجر والورد القرآني") }
-
-    val initialStartPage = (alarmToEdit?.startPage ?: 1).coerceIn(1, QuranStructure.TOTAL_PAGES)
-    val initialEndPage = alarmToEdit?.let {
-        (it.startPage + it.pageCount - 1).coerceIn(initialStartPage, QuranStructure.TOTAL_PAGES)
-    } ?: 1
-
-    val selectionModeSaver = remember {
-        listSaver<WirdSelectionMode, String>(
-            save = { listOf(it.name) },
-            restore = { list ->
-                list.firstOrNull()?.let { name -> runCatching { WirdSelectionMode.valueOf(name) }.getOrNull() }
-                    ?: WirdSelectionMode.PAGES
-            }
-        )
-    }
-    var selectionMode by rememberSaveable(screenKey, stateSaver = selectionModeSaver) {
-        mutableStateOf(
-            if (alarmToEdit != null) {
-                if (alarmToEdit.isAyahMode) {
-                    WirdSelectionMode.SURAHS
-                } else {
-                    val sSurah = QuranStructure.getSurahAtPage(initialStartPage)
-                    val eSurah = QuranStructure.getLastSurahAtPage(initialEndPage)
-                    if (sSurah.startPage == initialStartPage && eSurah.endPage == initialEndPage) {
-                        WirdSelectionMode.SURAHS
-                    } else {
-                        WirdSelectionMode.PAGES
-                    }
-                }
-            } else {
-                WirdSelectionMode.PAGES
-            }
-        )
-    }
-    var selectedStartSurah by rememberSaveable(screenKey) {
-        mutableIntStateOf(
-            alarmToEdit?.wirdSurahNumber ?: QuranStructure.getSurahAtPage(initialStartPage).number
-        )
-    }
-    var selectedEndSurah by rememberSaveable(screenKey) {
-        mutableIntStateOf(
-            when {
-                alarmToEdit?.wirdSurahNumber != null -> alarmToEdit.wirdSurahNumber
-                alarmToEdit != null -> QuranStructure.getLastSurahAtPage(initialEndPage).number
-                else -> QuranStructure.getSurahAtPage(1).number
-            }
-        )
-    }
-    var useAyahCount by rememberSaveable(screenKey) { mutableStateOf(alarmToEdit?.isAyahMode ?: false) }
-    var startAyahInput by rememberSaveable(screenKey) { mutableIntStateOf(alarmToEdit?.startAyah ?: 1) }
-    var dailyAyahCountInput by rememberSaveable(screenKey) { mutableIntStateOf(alarmToEdit?.dailyAyahCount ?: 10) }
-    var selectedStartHizb by rememberSaveable(screenKey) {
-        mutableIntStateOf(QuranStructure.getHizbAtPage(initialStartPage))
-    }
-    var selectedEndHizb by rememberSaveable(screenKey) {
-        mutableIntStateOf(QuranStructure.getHizbAtPage(initialEndPage))
-    }
-    var selectedStartJuz by rememberSaveable(screenKey) {
-        mutableIntStateOf(QuranStructure.getJuzAtPage(initialStartPage))
-    }
-    var selectedEndJuz by rememberSaveable(screenKey) {
-        mutableIntStateOf(QuranStructure.getJuzAtPage(initialEndPage))
-    }
-
-    var startPage by rememberSaveable(screenKey) { mutableIntStateOf(initialStartPage) }
-    var endPage by rememberSaveable(screenKey) { mutableIntStateOf(initialEndPage) }
 
     var showStartSurahPicker by rememberSaveable(screenKey) { mutableStateOf(false) }
     var showEndSurahPicker by rememberSaveable(screenKey) { mutableStateOf(false) }
@@ -199,79 +114,37 @@ fun AddEditAlarmScreen(
     var showSaveConfirmDialog by rememberSaveable(screenKey) { mutableStateOf(false) }
     var showDeleteConfirmDialog by rememberSaveable(screenKey) { mutableStateOf(false) }
 
-    fun syncPagesToMode(mode: WirdSelectionMode) {
-        selectionMode = mode
-        if (mode != WirdSelectionMode.SURAHS) {
-            useAyahCount = false
-        }
-        when (mode) {
-            WirdSelectionMode.SURAHS -> {
-                if (!(selectedStartSurah == selectedEndSurah && useAyahCount)) {
-                    val sPage = QuranStructure.getSurahByNumber(selectedStartSurah).startPage
-                    val ePage = QuranStructure.getSurahByNumber(selectedEndSurah).endPage
-                    startPage = sPage
-                    endPage = maxOf(sPage, ePage)
-                }
-            }
-            WirdSelectionMode.AHZAB -> {
-                val sPage = QuranStructure.getStartPageForHizb(selectedStartHizb)
-                val ePage = QuranStructure.getEndPageForHizb(selectedEndHizb)
-                startPage = sPage
-                endPage = maxOf(sPage, ePage)
-            }
-            WirdSelectionMode.AJZAA -> {
-                val sPage = QuranStructure.getStartPageForJuz(selectedStartJuz)
-                val ePage = QuranStructure.getEndPageForJuz(selectedEndJuz)
-                startPage = sPage
-                endPage = maxOf(sPage, ePage)
-            }
-            WirdSelectionMode.PAGES -> Unit
-        }
-    }
-
-    val isAyahModeActive = selectionMode == WirdSelectionMode.SURAHS &&
-        selectedStartSurah == selectedEndSurah &&
-        useAyahCount
-
     LaunchedEffect(
-        selectionMode,
-        selectedStartSurah,
-        selectedEndSurah,
-        useAyahCount,
-        startAyahInput,
-        dailyAyahCountInput
+        holder.selectionMode,
+        holder.selectedStartSurah,
+        holder.selectedEndSurah,
+        holder.useAyahCount,
+        holder.startAyahInput,
+        holder.dailyAyahCountInput
     ) {
-        if (isAyahModeActive) {
-            val surah = QuranStructure.getSurahByNumber(selectedStartSurah)
-            val safeStart = startAyahInput.coerceIn(1, surah.ayahCount)
-            val safeEnd = QuranStructure.computeEndAyah(selectedStartSurah, safeStart, dailyAyahCountInput) ?: safeStart
+        if (holder.isAyahModeActive) {
+            val surah = QuranStructure.getSurahByNumber(holder.selectedStartSurah)
+            val safeStart = holder.startAyahInput.coerceIn(1, surah.ayahCount)
+            val safeEnd = QuranStructure.computeEndAyah(
+                holder.selectedStartSurah,
+                safeStart,
+                holder.dailyAyahCountInput
+            ) ?: safeStart
             val range = withContext(Dispatchers.IO) {
                 runCatching {
-                    AyahInfoDatabase.getInstanceAsync(context).getAyahRangeInfo(selectedStartSurah, safeStart, safeEnd)
+                    AyahInfoDatabase.getInstanceAsync(context)
+                        .getAyahRangeInfo(holder.selectedStartSurah, safeStart, safeEnd)
                 }.getOrNull()
             }
             if (range != null) {
-                startPage = range.startPage
-                endPage = maxOf(range.startPage, range.endPage)
+                holder.updateAyahPagesFromRange(range.startPage, range.endPage)
             }
         }
-    }
-
-    var isSequential by rememberSaveable(screenKey) { mutableStateOf(alarmToEdit?.isSequential ?: true) }
-    var volumeLevel by rememberSaveable(screenKey) { mutableFloatStateOf(alarmToEdit?.volumeLevel?.toFloat() ?: 100f) }
-    var selectedSoundUri by rememberSaveable(screenKey) { mutableStateOf(alarmToEdit?.soundUri) }
-    var selectedSoundTitle by rememberSaveable(screenKey) {
-        mutableStateOf(
-            AlarmUiFormatters.formatCompactSoundTitle(
-                alarmToEdit?.soundTitle ?: AlarmSoundPresets.getTitleForUri(alarmToEdit?.soundUri)
-            )
-        )
     }
 
     val audioManager = remember { SmartAlarmAudioManager(context) }
     var isPlayingPreview by remember { mutableStateOf(false) }
     val screenScope = rememberCoroutineScope()
-    var pendingCopiedPaths by rememberSaveable(screenKey) { mutableStateOf(emptyList<String>()) }
     var isAlarmSaved by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
 
@@ -285,7 +158,7 @@ fun AddEditAlarmScreen(
         isPlayingPreview = true
         audioManager.previewSound(
             soundUriString = uriStr,
-            volumeLevel = volumeLevel.toInt(),
+            volumeLevel = holder.volumeLevel.toInt(),
             durationMs = if (isShort) 2000L else null,
             onError = {
                 Toast.makeText(context, "تعذر تشغيل النغمة المختارة", Toast.LENGTH_SHORT).show()
@@ -307,11 +180,11 @@ fun AddEditAlarmScreen(
             val isConfigChange = (context as? Activity)?.isChangingConfigurations == true
             if (!isConfigChange) {
                 val keptPath = if (isAlarmSaved) {
-                    selectedSoundUri?.let { runCatching { Uri.parse(it).path }.getOrNull() }
+                    holder.selectedSoundUri?.let { runCatching { Uri.parse(it).path }.getOrNull() }
                 } else {
                     null
                 }
-                pendingCopiedPaths.forEach { path ->
+                holder.pendingCopiedPaths.forEach { path ->
                     if (path != keptPath) {
                         val file = File(path)
                         if (file.exists()) {
@@ -336,10 +209,10 @@ fun AddEditAlarmScreen(
                 }
                 if (imported != null) {
                     imported.copiedFile?.let { file ->
-                        pendingCopiedPaths = pendingCopiedPaths + file.absolutePath
+                        holder.pendingCopiedPaths = holder.pendingCopiedPaths + file.absolutePath
                     }
-                    selectedSoundUri = imported.uriString
-                    selectedSoundTitle = AlarmUiFormatters.formatCompactSoundTitle(imported.displayName)
+                    holder.selectedSoundUri = imported.uriString
+                    holder.selectedSoundTitle = AlarmUiFormatters.formatCompactSoundTitle(imported.displayName)
                     playPreview(imported.uriString)
                 } else {
                     Toast.makeText(
@@ -369,10 +242,10 @@ fun AddEditAlarmScreen(
                     }
                     if (validated != null) {
                         validated.copiedFile?.let { file ->
-                            pendingCopiedPaths = pendingCopiedPaths + file.absolutePath
+                            holder.pendingCopiedPaths = holder.pendingCopiedPaths + file.absolutePath
                         }
-                        selectedSoundUri = validated.uriString
-                        selectedSoundTitle = AlarmUiFormatters.formatCompactSoundTitle(validated.displayName)
+                        holder.selectedSoundUri = validated.uriString
+                        holder.selectedSoundTitle = AlarmUiFormatters.formatCompactSoundTitle(validated.displayName)
                         playPreview(validated.uriString)
                     } else {
                         Toast.makeText(
@@ -398,59 +271,13 @@ fun AddEditAlarmScreen(
         )
     }
 
-    val isCurrentRangeInverted = !QuranStructure.isValidNonInvertedRange(startPage, endPage) ||
-        (selectionMode == WirdSelectionMode.SURAHS && selectedStartSurah > selectedEndSurah) ||
-        (selectionMode == WirdSelectionMode.AHZAB && selectedStartHizb > selectedEndHizb) ||
-        (selectionMode == WirdSelectionMode.AJZAA && selectedStartJuz > selectedEndJuz)
-
-    val calculatedPageCount = if (QuranStructure.isValidNonInvertedRange(startPage, endPage)) {
-        QuranStructure.computeNonInvertedPageCount(startPage, endPage)
-    } else {
-        1
-    }
-    val forecast = QuranStructure.calculateKhatmaForecast(startPage, calculatedPageCount)
-
-    fun selectStartSurah(surahNum: Int) {
-        selectedStartSurah = surahNum
-        if (selectedEndSurah < selectedStartSurah) {
-            selectedEndSurah = selectedStartSurah
-            endPage = QuranStructure.getSurahByNumber(selectedEndSurah).endPage
-        }
-        if (selectedStartSurah != selectedEndSurah) {
-            useAyahCount = false
-        } else {
-            val maxAyahs = QuranStructure.getSurahByNumber(surahNum).ayahCount
-            startAyahInput = startAyahInput.coerceIn(1, maxAyahs)
-            dailyAyahCountInput = dailyAyahCountInput.coerceIn(1, maxAyahs)
-        }
-        if (!useAyahCount) {
-            val sPage = QuranStructure.getSurahByNumber(selectedStartSurah).startPage
-            startPage = sPage
-            if (endPage < sPage) {
-                endPage = QuranStructure.getSurahByNumber(selectedEndSurah).endPage.coerceAtLeast(sPage)
-            }
-        }
-    }
-
-    fun selectEndSurah(surahNum: Int) {
-        val valid = if (surahNum < selectedStartSurah) selectedStartSurah else surahNum
-        selectedEndSurah = valid
-        if (selectedStartSurah != selectedEndSurah) {
-            useAyahCount = false
-        } else {
-            val maxAyahs = QuranStructure.getSurahByNumber(valid).ayahCount
-            startAyahInput = startAyahInput.coerceIn(1, maxAyahs)
-            dailyAyahCountInput = dailyAyahCountInput.coerceIn(1, maxAyahs)
-        }
-        if (!useAyahCount) {
-            val ePage = QuranStructure.getSurahByNumber(selectedEndSurah).endPage
-            endPage = maxOf(startPage, ePage)
-        }
-    }
+    val calculatedPageCount = holder.calculatedPageCount
+    val effectiveEndPage = holder.effectiveEndPage
+    val forecast = QuranStructure.calculateKhatmaForecast(holder.startPage, calculatedPageCount)
 
     fun persistAndSave() {
         if (isSaving) return
-        if (isCurrentRangeInverted) {
+        if (holder.isCurrentRangeInverted) {
             Toast.makeText(
                 context,
                 "لا يمكن حفظ نطاق معكوس: يجب أن تكون البداية قبل أو مساوية للنهاية",
@@ -462,23 +289,19 @@ fun AddEditAlarmScreen(
         stopPreview()
         screenScope.launch {
             try {
-                var resolvedStartPage = startPage
-                var resolvedEndPage = endPage
-                val savedSurahNumber = if (isAyahModeActive) selectedStartSurah else null
-                val savedMaxAyahs = savedSurahNumber?.let { QuranStructure.getSurahByNumber(it).ayahCount }
-                val savedStartAyah = if (savedMaxAyahs != null) startAyahInput.coerceIn(1, savedMaxAyahs) else null
-                val savedDailyAyahCount = if (savedMaxAyahs != null) dailyAyahCountInput.coerceIn(1, savedMaxAyahs) else null
+                var resolvedStartPage: Int? = null
+                var resolvedEndPage: Int? = null
 
-                if (savedSurahNumber != null && savedStartAyah != null && savedDailyAyahCount != null) {
-                    val savedEndAyah = QuranStructure.computeEndAyah(
-                        savedSurahNumber,
-                        savedStartAyah,
-                        savedDailyAyahCount
-                    ) ?: savedStartAyah
+                if (holder.isAyahModeActive) {
+                    val surahNum = holder.selectedStartSurah
+                    val maxAyahs = QuranStructure.getSurahByNumber(surahNum).ayahCount
+                    val safeStartAyah = holder.startAyahInput.coerceIn(1, maxAyahs)
+                    val safeDaily = holder.dailyAyahCountInput.coerceIn(1, maxAyahs)
+                    val savedEndAyah = QuranStructure.computeEndAyah(surahNum, safeStartAyah, safeDaily) ?: safeStartAyah
                     val range = withContext(Dispatchers.IO) {
                         runCatching {
                             AyahInfoDatabase.getInstanceAsync(context)
-                                .getAyahRangeInfo(savedSurahNumber, savedStartAyah, savedEndAyah)
+                                .getAyahRangeInfo(surahNum, safeStartAyah, savedEndAyah)
                         }.getOrNull()
                     }
                     if (range != null) {
@@ -487,7 +310,11 @@ fun AddEditAlarmScreen(
                     }
                 }
 
-                if (!QuranStructure.isValidNonInvertedRange(resolvedStartPage, resolvedEndPage)) {
+                val savedAlarm = holder.buildAlarmItem(
+                    ayahResolvedStartPage = resolvedStartPage,
+                    ayahResolvedEndPage = resolvedEndPage
+                )
+                if (savedAlarm == null) {
                     Toast.makeText(
                         context,
                         "لا يمكن حفظ نطاق معكوس: يجب أن تكون البداية قبل أو مساوية للنهاية",
@@ -495,31 +322,6 @@ fun AddEditAlarmScreen(
                     ).show()
                     return@launch
                 }
-
-                val final24Hour = AlarmUiFormatters.toHour24(hour12, isAm)
-                val idToSave = alarmToEdit?.id ?: generateSafeAlarmId(existingAlarmIds)
-                val finalPageCount = QuranStructure.computeNonInvertedPageCount(resolvedStartPage, resolvedEndPage)
-                val candidate = AlarmItem(
-                    id = idToSave,
-                    hour = final24Hour,
-                    minute = minute,
-                    repeatDays = repeatDays,
-                    isEnabled = true,
-                    isVibrationEnabled = isVibrate,
-                    label = label.ifBlank { "ورد القرآن الكريم" },
-                    targetPage = resolvedStartPage,
-                    startPage = resolvedStartPage,
-                    pageCount = finalPageCount,
-                    volumeLevel = volumeLevel.toInt(),
-                    soundUri = selectedSoundUri,
-                    soundTitle = AlarmUiFormatters.formatCompactSoundTitle(selectedSoundTitle),
-                    isSequential = isSequential,
-                    wirdSurahNumber = savedSurahNumber,
-                    startAyah = savedStartAyah,
-                    dailyAyahCount = savedDailyAyahCount
-                )
-                val explicitTrigger = if (repeatDays.isEmpty()) candidate.getNextTriggerMillis() else null
-                val savedAlarm = candidate.copy(explicitTriggerMillis = explicitTrigger)
                 isAlarmSaved = true
                 onSave(savedAlarm)
             } finally {
@@ -550,7 +352,7 @@ fun AddEditAlarmScreen(
                 },
                 title = {
                     Text(
-                        text = if (isEditMode) "تعديل منبه الورد القرآني" else "ضبط منبه الورد القرآني",
+                        text = if (holder.isEditMode) "تعديل منبه الورد القرآني" else "ضبط منبه الورد القرآني",
                         color = QuranColors.TextPrimary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 18.sp,
@@ -562,19 +364,23 @@ fun AddEditAlarmScreen(
                     OutlinedButton(
                         onClick = {
                             stopPreview()
+                            val preview = holder.buildPreviewPayload()
                             val previewAlertIntent = AlarmAlertIntentFactory.buildAlertIntent(
                                 context = context,
                                 alarmId = AlarmAlertIntentFactory.PREVIEW_ALARM_ID,
                                 label = "معاينة منبه الورد القرآني",
-                                targetPage = 1,
-                                startPage = 1,
-                                pageCount = 1,
+                                targetPage = preview.startPage,
+                                startPage = preview.startPage,
+                                pageCount = preview.pageCount,
                                 isSnoozeEnabled = true,
-                                isFreshTrigger = true
+                                isFreshTrigger = true,
+                                wirdSurahNumber = preview.wirdSurahNumber,
+                                startAyah = preview.startAyah,
+                                dailyAyahCount = preview.dailyAyahCount
                             ).apply {
-                                putExtra(AlarmForegroundService.EXTRA_VOLUME_LEVEL, volumeLevel.toInt())
-                                putExtra(AlarmForegroundService.EXTRA_IS_VIBRATE, isVibrate)
-                                putExtra(AlarmForegroundService.EXTRA_SOUND_URI, selectedSoundUri)
+                                putExtra(AlarmForegroundService.EXTRA_VOLUME_LEVEL, preview.volumeLevel)
+                                putExtra(AlarmForegroundService.EXTRA_IS_VIBRATE, preview.isVibrate)
+                                putExtra(AlarmForegroundService.EXTRA_SOUND_URI, preview.soundUri)
                             }
                             val activityLaunched = runCatching {
                                 context.startActivity(previewAlertIntent)
@@ -585,12 +391,15 @@ fun AddEditAlarmScreen(
                                     context = context,
                                     alarmId = AlarmAlertIntentFactory.PREVIEW_ALARM_ID,
                                     label = "معاينة منبه الورد القرآني",
-                                    targetPage = 1,
-                                    startPage = 1,
-                                    pageCount = 1,
-                                    volumeLevel = volumeLevel.toInt(),
-                                    isVibrate = isVibrate,
-                                    soundUri = selectedSoundUri
+                                    targetPage = preview.startPage,
+                                    startPage = preview.startPage,
+                                    pageCount = preview.pageCount,
+                                    volumeLevel = preview.volumeLevel,
+                                    isVibrate = preview.isVibrate,
+                                    soundUri = preview.soundUri,
+                                    wirdSurahNumber = preview.wirdSurahNumber,
+                                    startAyah = preview.startAyah,
+                                    dailyAyahCount = preview.dailyAyahCount
                                 )
                                 runCatching {
                                     ContextCompat.startForegroundService(context, previewServiceIntent)
@@ -631,7 +440,7 @@ fun AddEditAlarmScreen(
                     Button(
                         enabled = !isSaving,
                         onClick = {
-                            if (isCurrentRangeInverted) {
+                            if (holder.isCurrentRangeInverted) {
                                 Toast.makeText(
                                     context,
                                     "لا يمكن حفظ نطاق معكوس: يجب أن تكون البداية قبل أو مساوية للنهاية",
@@ -651,7 +460,7 @@ fun AddEditAlarmScreen(
                             .height(52.dp)
                     ) {
                         Text(
-                            text = if (isEditMode) "حفظ التعديلات" else "حفظ المنبه",
+                            text = if (holder.isEditMode) "حفظ التعديلات" else "حفظ المنبه",
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1
@@ -699,19 +508,19 @@ fun AddEditAlarmScreen(
             )
 
             ModernIslamicTimePickerCard(
-                hour12 = hour12,
-                minute = minute,
-                isAm = isAm,
-                onHourChange = { hour12 = it },
-                onMinuteChange = { minute = it },
-                onAmPmToggle = { isAm = it }
+                hour12 = holder.hour12,
+                minute = holder.minute,
+                isAm = holder.isAm,
+                onHourChange = { holder.hour12 = it },
+                onMinuteChange = { holder.minute = it },
+                onAmPmToggle = { holder.isAm = it }
             )
 
-            val (nextTriggerMillis, targetDayName) = remember(hour12, minute, isAm, repeatDays) {
-                val current24 = AlarmUiFormatters.toHour24(hour12, isAm)
-                val previewAlarm = AlarmItem(id = 0, hour = current24, minute = minute, repeatDays = repeatDays)
+            val (nextTriggerMillis, targetDayName) = remember(holder.hour12, holder.minute, holder.isAm, holder.repeatDays) {
+                val current24 = AlarmUiFormatters.toHour24(holder.hour12, holder.isAm)
+                val previewAlarm = AlarmItem(id = 0, hour = current24, minute = holder.minute, repeatDays = holder.repeatDays)
                 val trigger = previewAlarm.getNextTriggerMillis()
-                val dayName = if (repeatDays.isNotEmpty() && repeatDays.size < 7) {
+                val dayName = if (holder.repeatDays.isNotEmpty() && holder.repeatDays.size < 7) {
                     val targetCal = Calendar.getInstance().apply { timeInMillis = trigger }
                     AlarmUiFormatters.getDayName(targetCal.get(Calendar.DAY_OF_WEEK))
                 } else {
@@ -732,85 +541,43 @@ fun AddEditAlarmScreen(
             )
 
             WirdConfigurationSection(
-                selectionMode = selectionMode,
-                selectedStartSurah = selectedStartSurah,
-                selectedEndSurah = selectedEndSurah,
-                selectedStartHizb = selectedStartHizb,
-                selectedEndHizb = selectedEndHizb,
-                selectedStartJuz = selectedStartJuz,
-                selectedEndJuz = selectedEndJuz,
-                startPage = startPage,
-                endPage = endPage,
-                useAyahCount = useAyahCount,
-                startAyahInput = startAyahInput,
-                dailyAyahCountInput = dailyAyahCountInput,
-                isAyahModeActive = isAyahModeActive,
-                isSequential = isSequential,
+                selectionMode = holder.selectionMode,
+                selectedStartSurah = holder.selectedStartSurah,
+                selectedEndSurah = holder.selectedEndSurah,
+                selectedStartHizb = holder.selectedStartHizb,
+                selectedEndHizb = holder.selectedEndHizb,
+                selectedStartJuz = holder.selectedStartJuz,
+                selectedEndJuz = holder.selectedEndJuz,
+                startPage = holder.startPage,
+                endPage = effectiveEndPage,
+                useAyahCount = holder.useAyahCount,
+                startAyahInput = holder.startAyahInput,
+                dailyAyahCountInput = holder.dailyAyahCountInput,
+                isAyahModeActive = holder.isAyahModeActive,
+                isSequential = holder.isSequential,
                 calculatedPageCount = calculatedPageCount,
                 forecast = forecast,
-                onSelectMode = ::syncPagesToMode,
-                onStartSurahSelected = ::selectStartSurah,
-                onEndSurahSelected = ::selectEndSurah,
+                onSelectMode = holder::syncPagesToMode,
+                onStartSurahSelected = holder::selectStartSurah,
+                onEndSurahSelected = holder::selectEndSurah,
                 onOpenStartSurahPicker = { showStartSurahPicker = true },
                 onOpenEndSurahPicker = { showEndSurahPicker = true },
                 onOpenStartPageInput = { showStartPageInputDialog = true },
                 onOpenEndPageInput = { showEndPageInputDialog = true },
-                onStartHizbSelected = { hizbNum ->
-                    selectedStartHizb = hizbNum
-                    if (selectedEndHizb < selectedStartHizb) {
-                        selectedEndHizb = selectedStartHizb
-                        endPage = QuranStructure.getEndPageForHizb(selectedEndHizb)
-                    }
-                    startPage = QuranStructure.getStartPageForHizb(selectedStartHizb)
-                    if (endPage < startPage) endPage = startPage
-                },
-                onEndHizbSelected = { hizbNum ->
-                    selectedEndHizb = if (hizbNum < selectedStartHizb) selectedStartHizb else hizbNum
-                    endPage = maxOf(startPage, QuranStructure.getEndPageForHizb(selectedEndHizb))
-                },
-                onStartJuzSelected = { juzNum ->
-                    selectedStartJuz = juzNum
-                    if (selectedEndJuz < selectedStartJuz) {
-                        selectedEndJuz = selectedStartJuz
-                        endPage = QuranStructure.getEndPageForJuz(selectedEndJuz)
-                    }
-                    startPage = QuranStructure.getStartPageForJuz(selectedStartJuz)
-                    if (endPage < startPage) endPage = startPage
-                },
-                onEndJuzSelected = { juzNum ->
-                    selectedEndJuz = if (juzNum < selectedStartJuz) selectedStartJuz else juzNum
-                    endPage = maxOf(startPage, QuranStructure.getEndPageForJuz(selectedEndJuz))
-                },
-                onStartPageSelected = { p ->
-                    startPage = p
-                    if (endPage < startPage) endPage = startPage
-                },
-                onEndPageSelected = { p ->
-                    endPage = if (p < startPage) startPage else p
-                },
-                onQuickPortionSelected = { targetEndPage ->
-                    selectionMode = WirdSelectionMode.PAGES
-                    useAyahCount = false
-                    endPage = targetEndPage.coerceIn(startPage, QuranStructure.TOTAL_PAGES)
-                },
-                onToggleAyahCount = { enabled ->
-                    val sameSurah = QuranStructure.getSurahByNumber(selectedStartSurah)
-                    useAyahCount = enabled
-                    if (enabled) {
-                        startAyahInput = startAyahInput.coerceIn(1, sameSurah.ayahCount)
-                        dailyAyahCountInput = dailyAyahCountInput.coerceIn(1, sameSurah.ayahCount)
-                    } else {
-                        startPage = sameSurah.startPage
-                        endPage = sameSurah.endPage
-                    }
-                },
-                onStartAyahChanged = { startAyahInput = it },
-                onDailyAyahCountChanged = { dailyAyahCountInput = it },
-                onSequentialChanged = { isSequential = it }
+                onStartHizbSelected = holder::selectStartHizb,
+                onEndHizbSelected = holder::selectEndHizb,
+                onStartJuzSelected = holder::selectStartJuz,
+                onEndJuzSelected = holder::selectEndJuz,
+                onStartPageSelected = holder::selectStartPage,
+                onEndPageSelected = holder::selectEndPage,
+                onQuickPortionSelected = holder::selectQuickPortion,
+                onToggleAyahCount = holder::toggleAyahCount,
+                onStartAyahChanged = { holder.startAyahInput = it },
+                onDailyAyahCountChanged = { holder.dailyAyahCountInput = it },
+                onSequentialChanged = { holder.isSequential = it }
             )
 
-            // Progressive Disclosure: Sound, Repeat, Label collapsed cleanly by default
-            val soundSummary = "${AlarmUiFormatters.formatCompactSoundTitle(selectedSoundTitle)} • ${volumeLevel.toInt()}%${if (isVibrate) " • اهتزاز" else ""}"
+            val soundSummary = "${AlarmUiFormatters.formatCompactSoundTitle(holder.selectedSoundTitle)} • ${holder.volumeLevel.toInt()}%${if (holder.isVibrate) " • اهتزاز" else ""}"
             CollapsibleSettingCard(
                 title = "🔔 النغمة والصوت",
                 summary = soundSummary,
@@ -818,29 +585,29 @@ fun AddEditAlarmScreen(
                 onToggle = { isSoundSectionExpanded = !isSoundSectionExpanded }
             ) {
                 AlarmAudioAndSoundSection(
-                    volumeLevel = volumeLevel,
-                    isVibrate = isVibrate,
-                    selectedSoundUri = selectedSoundUri,
-                    selectedSoundTitle = selectedSoundTitle,
+                    volumeLevel = holder.volumeLevel,
+                    isVibrate = holder.isVibrate,
+                    selectedSoundUri = holder.selectedSoundUri,
+                    selectedSoundTitle = holder.selectedSoundTitle,
                     isPlayingPreview = isPlayingPreview,
                     onVolumeChange = { newVol ->
-                        volumeLevel = newVol
+                        holder.volumeLevel = newVol
                         if (isPlayingPreview) {
                             audioManager.updateVolume(newVol.toInt())
                         }
                     },
                     onVolumeChangeFinished = {
                         if (!isPlayingPreview) {
-                            playPreview(selectedSoundUri, isShort = true)
+                            playPreview(holder.selectedSoundUri, isShort = true)
                         }
                     },
-                    onVibrateChange = { isVibrate = it },
+                    onVibrateChange = { holder.isVibrate = it },
                     onTogglePreview = {
-                        if (isPlayingPreview) stopPreview() else playPreview(selectedSoundUri)
+                        if (isPlayingPreview) stopPreview() else playPreview(holder.selectedSoundUri)
                     },
                     onSelectPreset = { uriStr, title ->
-                        selectedSoundUri = uriStr
-                        selectedSoundTitle = AlarmUiFormatters.formatCompactSoundTitle(title)
+                        holder.selectedSoundUri = uriStr
+                        holder.selectedSoundTitle = AlarmUiFormatters.formatCompactSoundTitle(title)
                         playPreview(uriStr)
                     },
                     onLaunchDocumentPicker = {
@@ -848,7 +615,7 @@ fun AddEditAlarmScreen(
                     },
                     onLaunchRingtonePicker = {
                         runCatching {
-                            ringtonePickerLauncher.launch(buildRingtonePickerIntent(selectedSoundUri))
+                            ringtonePickerLauncher.launch(buildRingtonePickerIntent(holder.selectedSoundUri))
                         }
                     }
                 )
@@ -856,50 +623,31 @@ fun AddEditAlarmScreen(
 
             CollapsibleSettingCard(
                 title = "🔁 التكرار",
-                summary = AlarmUiFormatters.formatRepeatDays(repeatDays),
+                summary = AlarmUiFormatters.formatRepeatDays(holder.repeatDays),
                 isExpanded = isRepeatSectionExpanded,
                 onToggle = { isRepeatSectionExpanded = !isRepeatSectionExpanded }
             ) {
                 RepeatSelectionContent(
                     daysList = daysList,
-                    repeatDays = repeatDays,
-                    onRepeatDaysChanged = { repeatDays = it }
+                    repeatDays = holder.repeatDays,
+                    onRepeatDaysChanged = { holder.repeatDays = it }
                 )
             }
 
             CollapsibleSettingCard(
                 title = "🏷️ تسمية المنبه",
-                summary = label.ifBlank { "ورد القرآن الكريم" },
+                summary = holder.label.ifBlank { "ورد القرآن الكريم" },
                 isExpanded = isLabelSectionExpanded,
                 onToggle = { isLabelSectionExpanded = !isLabelSectionExpanded }
             ) {
                 LabelSelectionContent(
-                    label = label,
-                    onLabelChanged = { label = it },
-                    onPresetSelected = { preset ->
-                        label = preset
-                        if (preset.contains("سورة الملك")) {
-                            selectionMode = WirdSelectionMode.SURAHS
-                            selectedStartSurah = 67
-                            selectedEndSurah = 67
-                            useAyahCount = false
-                            startPage = 562
-                            endPage = 564
-                            isSequential = false
-                        } else if (preset.contains("سورة الكهف")) {
-                            selectionMode = WirdSelectionMode.SURAHS
-                            selectedStartSurah = 18
-                            selectedEndSurah = 18
-                            useAyahCount = false
-                            startPage = 293
-                            endPage = 304
-                            isSequential = false
-                        }
-                    }
+                    label = holder.label,
+                    onLabelChanged = { holder.label = it },
+                    onPresetSelected = holder::applyLabelPreset
                 )
             }
 
-            if (isEditMode && onDelete != null && alarmToEdit != null) {
+            if (holder.isEditMode && onDelete != null && alarmToEdit != null) {
                 Spacer(modifier = Modifier.height(4.dp))
                 OutlinedButton(
                     onClick = { showDeleteConfirmDialog = true },
@@ -934,7 +682,7 @@ fun AddEditAlarmScreen(
         SurahSearchPickerBottomSheet(
             title = "اختر سورة البداية",
             onDismiss = { showStartSurahPicker = false },
-            onSelectSurah = { surah -> selectStartSurah(surah.number) }
+            onSelectSurah = { surah -> holder.selectStartSurah(surah.number) }
         )
     }
 
@@ -942,52 +690,47 @@ fun AddEditAlarmScreen(
         SurahSearchPickerBottomSheet(
             title = "اختر سورة الانتهاء",
             onDismiss = { showEndSurahPicker = false },
-            onSelectSurah = { surah -> selectEndSurah(surah.number) }
+            onSelectSurah = { surah -> holder.selectEndSurah(surah.number) }
         )
     }
 
     if (showStartPageInputDialog) {
         PageDirectInputDialog(
             title = "إدخال صفحة البداية",
-            initialPage = startPage,
+            initialPage = holder.startPage,
             minAllowedPage = 1,
             onDismiss = { showStartPageInputDialog = false },
-            onConfirmPage = { entered ->
-                startPage = entered
-                if (endPage < entered) endPage = entered
-            }
+            onConfirmPage = { entered -> holder.selectStartPage(entered) }
         )
     }
 
     if (showEndPageInputDialog) {
         PageDirectInputDialog(
             title = "إدخال صفحة الانتهاء",
-            initialPage = endPage,
-            minAllowedPage = startPage,
+            initialPage = effectiveEndPage,
+            minAllowedPage = holder.startPage,
             onDismiss = { showEndPageInputDialog = false },
-            onConfirmPage = { entered ->
-                endPage = entered.coerceAtLeast(startPage)
-            }
+            onConfirmPage = { entered -> holder.selectEndPage(entered) }
         )
     }
 
     if (showSaveConfirmDialog) {
         val isVeryLarge = calculatedPageCount > 20
         val isModeratelyLarge = calculatedPageCount in 11..20
-        val rangeText = if (isAyahModeActive) {
-            val surah = QuranStructure.getSurahByNumber(selectedStartSurah)
-            val safeStart = startAyahInput.coerceIn(1, surah.ayahCount)
-            val safeDaily = dailyAyahCountInput.coerceIn(1, surah.ayahCount)
-            val safeEnd = QuranStructure.computeEndAyah(selectedStartSurah, safeStart, safeDaily) ?: safeStart
+        val rangeText = if (holder.isAyahModeActive) {
+            val surah = QuranStructure.getSurahByNumber(holder.selectedStartSurah)
+            val safeStart = holder.startAyahInput.coerceIn(1, surah.ayahCount)
+            val safeDaily = holder.dailyAyahCountInput.coerceIn(1, surah.ayahCount)
+            val safeEnd = QuranStructure.computeEndAyah(holder.selectedStartSurah, safeStart, safeDaily) ?: safeStart
             "سورة ${surah.nameArabic} • من آية $safeStart إلى آية $safeEnd (${AlarmUiFormatters.formatAyahsCount(safeDaily)})"
         } else {
-            AlarmUiFormatters.formatPageRangeSummary(startPage, endPage)
+            AlarmUiFormatters.formatPageRangeSummary(holder.startPage, effectiveEndPage)
         }
-        val estimatedTime = if (isAyahModeActive) {
-            val surah = QuranStructure.getSurahByNumber(selectedStartSurah)
+        val estimatedTime = if (holder.isAyahModeActive) {
+            val surah = QuranStructure.getSurahByNumber(holder.selectedStartSurah)
             AlarmUiFormatters.formatEstimatedReadingTime(
                 pageCount = calculatedPageCount,
-                ayahCount = dailyAyahCountInput.coerceIn(1, surah.ayahCount),
+                ayahCount = holder.dailyAyahCountInput.coerceIn(1, surah.ayahCount),
                 surahTotalAyahs = surah.ayahCount
             )
         } else {
@@ -1170,14 +913,4 @@ fun AddAlarmDialog(
         onSave = onSave,
         onDelete = onDelete
     )
-}
-
-private fun generateSafeAlarmId(existingAlarmIds: Set<Int>): Int {
-    val startCandidate = ((System.currentTimeMillis() % 99_999L).toInt()).coerceAtLeast(1)
-    var candidate = startCandidate
-    repeat(99_999) {
-        if (candidate !in existingAlarmIds) return candidate
-        candidate = (candidate % 99_999) + 1
-    }
-    return startCandidate
 }

@@ -329,9 +329,17 @@ class AyahInfoDatabase(
         }
         val startP = minPage ?: return null
         val endP = maxPage ?: return null
-        val startLine = getAyahLineRangeOnPage(surahNumber, startAyah, endAyah, startP)?.first ?: 1
-        val endLine = getAyahLineRangeOnPage(surahNumber, startAyah, endAyah, endP)?.last
-            ?: getPageLineCount(endP)
+        val startLine: Int
+        val endLine: Int
+        if (startP == endP) {
+            val range = getAyahLineRangeOnPage(surahNumber, startAyah, endAyah, startP)
+            startLine = range?.first ?: 1
+            endLine = range?.last ?: getPageLineCount(endP)
+        } else {
+            startLine = getAyahLineRangeOnPage(surahNumber, startAyah, endAyah, startP)?.first ?: 1
+            endLine = getAyahLineRangeOnPage(surahNumber, startAyah, endAyah, endP)?.last
+                ?: getPageLineCount(endP)
+        }
         return AyahPageRange(startPage = startP, endPage = endP, startLine = startLine, endLine = endLine)
     }
 
@@ -356,9 +364,14 @@ class AyahInfoDatabase(
             if (cursor.moveToFirst() && !cursor.isNull(0) && !cursor.isNull(1)) {
                 val rawMinLine = cursor.getInt(0).coerceIn(1, getPageLineCount(page))
                 val maxLine = cursor.getInt(1).coerceIn(rawMinLine, getPageLineCount(page))
-                val minLine = if (startAyah == 1 && surahNumber != 1 && surahNumber != 9 && rawMinLine > 1) {
-                    val prevLine = getLinesForPage(page).getOrNull(rawMinLine - 2)
-                    if (prevLine?.lineType == LineType.BASMALAH) rawMinLine - 1 else rawMinLine
+                val minLine = if (
+                    startAyah == 1 &&
+                    surahNumber != 1 &&
+                    surahNumber != 9 &&
+                    rawMinLine > 1 &&
+                    isPrecedingLineBasmalah(db, page, rawMinLine)
+                ) {
+                    rawMinLine - 1
                 } else {
                     rawMinLine
                 }
@@ -366,6 +379,25 @@ class AyahInfoDatabase(
             }
         }
         return null
+    }
+
+    private fun isPrecedingLineBasmalah(db: SQLiteDatabase, page: Int, rawMinLine: Int): Boolean {
+        val minCheckLine = max(1, rawMinLine - 3)
+        val sql = "SELECT DISTINCT line_number FROM glyphs " +
+            "WHERE page_number = ? AND line_number BETWEEN ? AND ?"
+        val existingLines = HashSet<Int>(4)
+        db.rawQuery(
+            sql,
+            arrayOf(page.toString(), minCheckLine.toString(), (rawMinLine - 1).toString())
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                existingLines.add(cursor.getInt(0))
+            }
+        }
+        if (existingLines.contains(rawMinLine - 1)) return false
+        if (rawMinLine == 2) return page != 1 && page != 187
+        if (existingLines.contains(rawMinLine - 2)) return false
+        return rawMinLine == 3 || existingLines.contains(rawMinLine - 3)
     }
 
     /**

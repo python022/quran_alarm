@@ -13,17 +13,50 @@ public protocol LineBoundsRepository {
     ) async -> ClosedRange<Int>?
 }
 
-public final class AyahInfoLineBoundsRepositoryImpl: LineBoundsRepository {
+private actor LineBoundsQueryActor {
     private let database: AyahInfoDatabase
 
-    public init(database: AyahInfoDatabase = .shared) {
+    init(database: AyahInfoDatabase) {
         self.database = database
     }
 
+    func getLinesForPage(_ pageNumber: Int) -> [LineRect] {
+        guard !Task.isCancelled else { return [] }
+        return database.getLinesForPage(pageNumber)
+    }
+
+    func getAyahRangeInfo(surahNumber: Int, startAyah: Int, endAyah: Int) -> AyahPageRange? {
+        guard !Task.isCancelled else { return nil }
+        return database.getAyahRangeInfo(surahNumber: surahNumber, startAyah: startAyah, endAyah: endAyah)
+    }
+
+    func getAyahLineRangeOnPage(
+        surahNumber: Int,
+        startAyah: Int,
+        endAyah: Int,
+        pageNumber: Int
+    ) -> ClosedRange<Int>? {
+        guard !Task.isCancelled else { return nil }
+        return database.getAyahLineRangeOnPage(
+            surahNumber: surahNumber,
+            startAyah: startAyah,
+            endAyah: endAyah,
+            pageNumber: pageNumber
+        )
+    }
+}
+
+public final class AyahInfoLineBoundsRepositoryImpl: LineBoundsRepository {
+    private let database: AyahInfoDatabase
+    private let queryActor: LineBoundsQueryActor
+
+    public init(database: AyahInfoDatabase = .shared) {
+        self.database = database
+        self.queryActor = LineBoundsQueryActor(database: database)
+    }
+
     public func getLinesForPage(_ pageNumber: Int) async -> [LineRect] {
-        await Task.detached(priority: .userInitiated) { [database] in
-            database.getLinesForPage(pageNumber)
-        }.value
+        await queryActor.getLinesForPage(pageNumber)
     }
 
     public func getLinesForPageSync(_ pageNumber: Int) -> [LineRect] {
@@ -35,9 +68,7 @@ public final class AyahInfoLineBoundsRepositoryImpl: LineBoundsRepository {
     }
 
     public func getAyahRangeInfo(surahNumber: Int, startAyah: Int, endAyah: Int) async -> AyahPageRange? {
-        await Task.detached(priority: .userInitiated) { [database] in
-            database.getAyahRangeInfo(surahNumber: surahNumber, startAyah: startAyah, endAyah: endAyah)
-        }.value
+        await queryActor.getAyahRangeInfo(surahNumber: surahNumber, startAyah: startAyah, endAyah: endAyah)
     }
 
     public func getAyahLineRangeOnPage(
@@ -46,13 +77,11 @@ public final class AyahInfoLineBoundsRepositoryImpl: LineBoundsRepository {
         endAyah: Int,
         pageNumber: Int
     ) async -> ClosedRange<Int>? {
-        await Task.detached(priority: .userInitiated) { [database] in
-            database.getAyahLineRangeOnPage(
-                surahNumber: surahNumber,
-                startAyah: startAyah,
-                endAyah: endAyah,
-                pageNumber: pageNumber
-            )
-        }.value
+        await queryActor.getAyahLineRangeOnPage(
+            surahNumber: surahNumber,
+            startAyah: startAyah,
+            endAyah: endAyah,
+            pageNumber: pageNumber
+        )
     }
 }

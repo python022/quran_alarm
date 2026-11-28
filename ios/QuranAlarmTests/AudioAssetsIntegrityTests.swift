@@ -39,6 +39,7 @@ final class AudioAssetsIntegrityTests: XCTestCase {
             let cafName = try XCTUnwrap(AlarmSoundPresets.notificationSoundFileName(for: uri))
             let baseName = cafName.replacingOccurrences(of: ".caf", with: "")
             let url = Bundle.main.url(forResource: baseName, withExtension: "caf")
+                ?? Bundle.main.url(forResource: baseName, withExtension: "caf", subdirectory: "Sounds")
             XCTAssertNotNil(url, "Missing notification tone \(cafName) in bundle")
             if let url {
                 let player = try AVAudioPlayer(contentsOf: url)

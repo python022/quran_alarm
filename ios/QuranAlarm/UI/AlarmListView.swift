@@ -116,10 +116,10 @@ public struct AlarmListView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .transition(.opacity)
-                .onAppear {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
-                        viewModel.clearUserMessage()
-                    }
+                .task(id: state.userMessageEventId) {
+                    try? await Task.sleep(nanoseconds: 2_500_000_000)
+                    guard !Task.isCancelled else { return }
+                    viewModel.clearUserMessage()
                 }
             }
         }

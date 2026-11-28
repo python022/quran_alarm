@@ -381,18 +381,31 @@ public final class AyahInfoDatabase {
         }
 
         guard let startP = minPage, let endP = maxPage else { return nil }
-        let startLine = getAyahLineRangeOnPage(
-            surahNumber: surahNumber,
-            startAyah: startAyah,
-            endAyah: endAyah,
-            pageNumber: startP
-        )?.lowerBound ?? 1
-        let endLine = getAyahLineRangeOnPage(
-            surahNumber: surahNumber,
-            startAyah: startAyah,
-            endAyah: endAyah,
-            pageNumber: endP
-        )?.upperBound ?? getPageLineCount(pageNumber: endP)
+        let startLine: Int
+        let endLine: Int
+        if startP == endP {
+            let range = getAyahLineRangeOnPage(
+                surahNumber: surahNumber,
+                startAyah: startAyah,
+                endAyah: endAyah,
+                pageNumber: startP
+            )
+            startLine = range?.lowerBound ?? 1
+            endLine = range?.upperBound ?? getPageLineCount(pageNumber: endP)
+        } else {
+            startLine = getAyahLineRangeOnPage(
+                surahNumber: surahNumber,
+                startAyah: startAyah,
+                endAyah: endAyah,
+                pageNumber: startP
+            )?.lowerBound ?? 1
+            endLine = getAyahLineRangeOnPage(
+                surahNumber: surahNumber,
+                startAyah: startAyah,
+                endAyah: endAyah,
+                pageNumber: endP
+            )?.upperBound ?? getPageLineCount(pageNumber: endP)
+        }
 
         return AyahPageRange(startPage: startP, endPage: endP, startLine: startLine, endLine: endLine)
     }
@@ -429,14 +442,9 @@ public final class AyahInfoDatabase {
                 let maxLine = min(max(Int(sqlite3_column_int(statement, 1)), rawMinLine), pageLines)
 
                 let minLine: Int
-                if startAyah == 1 && surahNumber != 1 && surahNumber != 9 && rawMinLine > 1 {
-                    let lines = getLinesForPage(page)
-                    let prevIdx = rawMinLine - 2
-                    if lines.indices.contains(prevIdx), lines[prevIdx].lineType == .basmalah {
-                        minLine = rawMinLine - 1
-                    } else {
-                        minLine = rawMinLine
-                    }
+                if startAyah == 1 && surahNumber != 1 && surahNumber != 9 && rawMinLine > 1,
+                   isPrecedingLineBasmalah(db: db, page: page, rawMinLine: rawMinLine) {
+                    minLine = rawMinLine - 1
                 } else {
                     minLine = rawMinLine
                 }
@@ -445,5 +453,28 @@ public final class AyahInfoDatabase {
             }
         }
         return nil
+    }
+
+    private func isPrecedingLineBasmalah(db: OpaquePointer, page: Int, rawMinLine: Int) -> Bool {
+        let minCheckLine = max(1, rawMinLine - 3)
+        let sql = """
+        SELECT DISTINCT line_number FROM glyphs
+        WHERE page_number = ? AND line_number BETWEEN ? AND ?
+        """
+        var stmt: OpaquePointer?
+        var existingLines = Set<Int>()
+        if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let statement = stmt {
+            defer { sqlite3_finalize(statement) }
+            sqlite3_bind_int(statement, 1, Int32(page))
+            sqlite3_bind_int(statement, 2, Int32(minCheckLine))
+            sqlite3_bind_int(statement, 3, Int32(rawMinLine - 1))
+            while sqlite3_step(statement) == SQLITE_ROW {
+                existingLines.insert(Int(sqlite3_column_int(statement, 0)))
+            }
+        }
+        if existingLines.contains(rawMinLine - 1) { return false }
+        if rawMinLine == 2 { return page != 1 && page != 187 }
+        if existingLines.contains(rawMinLine - 2) { return false }
+        return rawMinLine == 3 || existingLines.contains(rawMinLine - 3)
     }
 }

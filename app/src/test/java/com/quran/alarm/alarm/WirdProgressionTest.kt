@@ -181,6 +181,12 @@ class WirdProgressionTest {
         assertEquals(302, forecast2.totalPagesRemaining)
         assertEquals(31, forecast2.daysToComplete) // ceil(302 / 10) = 31
         assertEquals(50f, forecast2.progressPercentage, 0.1f)
+
+        val surahStart = QuranStructure.calculateSurahWirdForecast(surahNumber = 67, startAyah = 1, dailyAyahs = 5)
+        assertEquals(0f, surahStart.progressPercentage, 0.01f)
+
+        val surahEnd = QuranStructure.calculateSurahWirdForecast(surahNumber = 67, startAyah = 30, dailyAyahs = 5)
+        assertEquals(100f, surahEnd.progressPercentage, 0.01f)
     }
 
     @Test

@@ -11,6 +11,7 @@ public struct AlarmUiState: Equatable {
     public var isAddEditDialogOpen: Bool = false
     public var deviceReadinessStatus: IOSDeviceReadinessStatus? = nil
     public var userMessage: String? = nil
+    public var userMessageEventId: UInt64 = 0
 }
 
 @MainActor
@@ -19,6 +20,7 @@ public final class AlarmViewModel: ObservableObject {
 
     private let repository: AlarmRepository
     private let scheduler: AlarmScheduler
+    public var onAlarmScheduled: ((AlarmItem) -> Void)?
 
     public init(repository: AlarmRepository, scheduler: AlarmScheduler) {
         self.repository = repository
@@ -57,6 +59,7 @@ public final class AlarmViewModel: ObservableObject {
 
         repository.saveAlarm(finalAlarm)
         if finalAlarm.isEnabled {
+            onAlarmScheduled?(finalAlarm)
             scheduler.schedule(finalAlarm)
         } else {
             scheduler.cancel(alarmId: finalAlarm.id)
@@ -65,7 +68,7 @@ public final class AlarmViewModel: ObservableObject {
         let refreshed = repository.getAllAlarms()
         uiState.isAddEditDialogOpen = false
         uiState.editingAlarm = nil
-        uiState.userMessage = isEdit ? "تم تحديث المنبه بنجاح!" : "تم حفظ المنبه بنجاح!"
+        setUserMessage(isEdit ? "تم تحديث المنبه بنجاح!" : "تم حفظ المنبه بنجاح!")
         updateAlarmsState(refreshed)
     }
 
@@ -82,13 +85,14 @@ public final class AlarmViewModel: ObservableObject {
 
         repository.saveAlarm(updated)
         if isEnabled {
+            onAlarmScheduled?(updated)
             scheduler.schedule(updated)
         } else {
             scheduler.cancel(alarmId: alarm.id)
         }
 
         let refreshed = repository.getAllAlarms()
-        uiState.userMessage = isEnabled ? "تم تفعيل المنبه" : "تم تعطيل المنبه"
+        setUserMessage(isEnabled ? "تم تفعيل المنبه" : "تم تعطيل المنبه")
         updateAlarmsState(refreshed)
     }
 
@@ -98,7 +102,7 @@ public final class AlarmViewModel: ObservableObject {
         let refreshed = repository.getAllAlarms()
         uiState.isAddEditDialogOpen = false
         uiState.editingAlarm = nil
-        uiState.userMessage = "تم حذف المنبه"
+        setUserMessage("تم حذف المنبه")
         updateAlarmsState(refreshed)
     }
 
@@ -123,6 +127,11 @@ public final class AlarmViewModel: ObservableObject {
 
     public func clearUserMessage() {
         uiState.userMessage = nil
+    }
+
+    private func setUserMessage(_ message: String) {
+        uiState.userMessageEventId &+= 1
+        uiState.userMessage = message
     }
 
     private func updateAlarmsState(_ alarms: [AlarmItem]) {

@@ -2,39 +2,14 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 public struct AddEditAlarmView: View {
-    public let alarmToEdit: AlarmItem?
-    public let existingAlarmIds: Set<Int>
     public let onDismiss: () -> Void
     public let onSave: (AlarmItem) -> Void
     public let onDelete: ((Int) -> Void)?
-    public let onPreviewAlarm: (Int, Bool, String?) -> Void
+    public let onPreviewAlarm: (PreviewAlarmConfiguration) -> Void
 
-    private var isEditMode: Bool { alarmToEdit != nil }
-
-    @State private var hour12: Int
-    @State private var minute: Int
-    @State private var isAm: Bool
-    @State private var repeatDays: Set<Int>
-    @State private var isVibrate: Bool
-    @State private var label: String
-
-    @State private var selectionMode: WirdSelectionMode
-    @State private var selectedStartSurah: Int
-    @State private var selectedEndSurah: Int
-    @State private var useAyahCount: Bool
-    @State private var startAyahInput: Int
-    @State private var dailyAyahCountInput: Int
-    @State private var selectedStartHizb: Int
-    @State private var selectedEndHizb: Int
-    @State private var selectedStartJuz: Int
-    @State private var selectedEndJuz: Int
-    @State private var startPage: Int
-    @State private var endPage: Int
-
-    @State private var isSequential: Bool
-    @State private var volumeLevel: Double
-    @State private var selectedSoundUri: String?
-    @State private var selectedSoundTitle: String
+    @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var viewModel: AddEditAlarmViewModel
+    @StateObject private var audioManager = SmartAlarmAudioManager()
 
     @State private var isSoundSectionExpanded = false
     @State private var isRepeatSectionExpanded = false
@@ -48,12 +23,6 @@ public struct AddEditAlarmView: View {
 
     @State private var showSaveConfirmDialog = false
     @State private var showDeleteConfirmDialog = false
-    @State private var isSaving = false
-    @State private var isAlarmSaved = false
-    @State private var pendingCopiedURLs: [URL] = []
-    @State private var validationBannerMessage: String?
-
-    @StateObject private var audioManager = SmartAlarmAudioManager()
     @State private var isPlayingPreview = false
 
     private let daysList: [(Int, String)] = [
@@ -72,88 +41,25 @@ public struct AddEditAlarmView: View {
         onDismiss: @escaping () -> Void,
         onSave: @escaping (AlarmItem) -> Void,
         onDelete: ((Int) -> Void)? = nil,
-        onPreviewAlarm: @escaping (Int, Bool, String?) -> Void
+        onPreviewAlarm: @escaping (PreviewAlarmConfiguration) -> Void
     ) {
-        self.alarmToEdit = alarmToEdit
-        self.existingAlarmIds = existingAlarmIds
         self.onDismiss = onDismiss
         self.onSave = onSave
         self.onDelete = onDelete
         self.onPreviewAlarm = onPreviewAlarm
-
-        let initialHour24 = alarmToEdit?.hour ?? 5
-        let initialStartPage = min(max(alarmToEdit?.startPage ?? 1, 1), QuranStructure.totalPages)
-        let initialEndPage: Int = {
-            if let edit = alarmToEdit {
-                return min(max(edit.startPage + edit.pageCount - 1, initialStartPage), QuranStructure.totalPages)
-            }
-            return 1
-        }()
-
-        let initialMode: WirdSelectionMode = {
-            guard let edit = alarmToEdit else { return .pages }
-            if edit.isAyahMode { return .surahs }
-            let sSurah = QuranStructure.getSurahAtPage(initialStartPage)
-            let eSurah = QuranStructure.getLastSurahAtPage(initialEndPage)
-            if sSurah.startPage == initialStartPage && eSurah.endPage == initialEndPage {
-                return .surahs
-            }
-            return .pages
-        }()
-
-        _hour12 = State(initialValue: AlarmUiFormatters.getHour12(initialHour24))
-        _minute = State(initialValue: alarmToEdit?.minute ?? 0)
-        _isAm = State(initialValue: AlarmUiFormatters.isAm(initialHour24))
-        _repeatDays = State(initialValue: alarmToEdit?.repeatDays ?? [
-            AlarmItem.sunday, AlarmItem.monday, AlarmItem.tuesday, AlarmItem.wednesday,
-            AlarmItem.thursday, AlarmItem.friday, AlarmItem.saturday
-        ])
-        _isVibrate = State(initialValue: alarmToEdit?.isVibrationEnabled ?? true)
-        _label = State(initialValue: alarmToEdit?.label ?? "صلاة الفجر والورد القرآني")
-        _selectionMode = State(initialValue: initialMode)
-        _selectedStartSurah = State(initialValue: alarmToEdit?.wirdSurahNumber ?? QuranStructure.getSurahAtPage(initialStartPage).number)
-        _selectedEndSurah = State(initialValue: {
-            if let surah = alarmToEdit?.wirdSurahNumber { return surah }
-            if alarmToEdit != nil { return QuranStructure.getLastSurahAtPage(initialEndPage).number }
-            return QuranStructure.getSurahAtPage(1).number
-        }())
-        _useAyahCount = State(initialValue: alarmToEdit?.isAyahMode ?? false)
-        _startAyahInput = State(initialValue: alarmToEdit?.startAyah ?? 1)
-        _dailyAyahCountInput = State(initialValue: alarmToEdit?.dailyAyahCount ?? 10)
-        _selectedStartHizb = State(initialValue: QuranStructure.getHizbAtPage(initialStartPage))
-        _selectedEndHizb = State(initialValue: QuranStructure.getHizbAtPage(initialEndPage))
-        _selectedStartJuz = State(initialValue: QuranStructure.getJuzAtPage(initialStartPage))
-        _selectedEndJuz = State(initialValue: QuranStructure.getJuzAtPage(initialEndPage))
-        _startPage = State(initialValue: initialStartPage)
-        _endPage = State(initialValue: initialEndPage)
-        _isSequential = State(initialValue: alarmToEdit?.isSequential ?? true)
-        _volumeLevel = State(initialValue: Double(alarmToEdit?.volumeLevel ?? 100))
-        _selectedSoundUri = State(initialValue: alarmToEdit?.soundUri)
-        _selectedSoundTitle = State(initialValue: AlarmUiFormatters.formatCompactSoundTitle(
-            alarmToEdit?.soundTitle ?? AlarmSoundPresets.getTitleForUri(alarmToEdit?.soundUri)
-        ))
-    }
-
-    private var isAyahModeActive: Bool {
-        selectionMode == .surahs && selectedStartSurah == selectedEndSurah && useAyahCount
-    }
-
-    private var isCurrentRangeInverted: Bool {
-        !QuranStructure.isValidNonInvertedRange(startPage: startPage, endPage: endPage)
-            || (selectionMode == .surahs && selectedStartSurah > selectedEndSurah)
-            || (selectionMode == .ahzab && selectedStartHizb > selectedEndHizb)
-            || (selectionMode == .ajzaa && selectedStartJuz > selectedEndJuz)
-    }
-
-    private var calculatedPageCount: Int {
-        if QuranStructure.isValidNonInvertedRange(startPage: startPage, endPage: endPage) {
-            return (try? QuranStructure.computeNonInvertedPageCount(startPage: startPage, endPage: endPage)) ?? 1
-        }
-        return 1
+        _viewModel = StateObject(
+            wrappedValue: AddEditAlarmViewModel(
+                alarmToEdit: alarmToEdit,
+                existingAlarmIds: existingAlarmIds
+            )
+        )
     }
 
     public var body: some View {
-        let forecast = QuranStructure.calculateKhatmaForecast(startPage: startPage, dailyPages: calculatedPageCount)
+        let forecast = QuranStructure.calculateKhatmaForecast(
+            startPage: viewModel.startPage,
+            dailyPages: viewModel.calculatedPageCount
+        )
 
         ZStack {
             QuranColors.bgPrimary.ignoresSafeArea()
@@ -167,89 +73,52 @@ public struct AddEditAlarmView: View {
                             .font(QuranTypography.cairo(15, weight: .semibold))
                             .foregroundColor(QuranColors.textPrimary)
 
-                        ModernIslamicTimePickerCard(hour12: $hour12, minute: $minute, isAm: $isAm)
+                        ModernIslamicTimePickerCard(
+                            hour12: $viewModel.hour12,
+                            minute: $viewModel.minute,
+                            isAm: $viewModel.isAm
+                        )
 
                         countdownText
 
                         WirdConfigurationSection(
-                            selectionMode: selectionMode,
-                            selectedStartSurah: selectedStartSurah,
-                            selectedEndSurah: selectedEndSurah,
-                            selectedStartHizb: selectedStartHizb,
-                            selectedEndHizb: selectedEndHizb,
-                            selectedStartJuz: selectedStartJuz,
-                            selectedEndJuz: selectedEndJuz,
-                            startPage: startPage,
-                            endPage: endPage,
-                            useAyahCount: useAyahCount,
-                            startAyahInput: startAyahInput,
-                            dailyAyahCountInput: dailyAyahCountInput,
-                            isAyahModeActive: isAyahModeActive,
-                            isSequential: isSequential,
-                            calculatedPageCount: calculatedPageCount,
+                            selectionMode: viewModel.selectionMode,
+                            selectedStartSurah: viewModel.selectedStartSurah,
+                            selectedEndSurah: viewModel.selectedEndSurah,
+                            selectedStartHizb: viewModel.selectedStartHizb,
+                            selectedEndHizb: viewModel.selectedEndHizb,
+                            selectedStartJuz: viewModel.selectedStartJuz,
+                            selectedEndJuz: viewModel.selectedEndJuz,
+                            startPage: viewModel.startPage,
+                            endPage: viewModel.effectiveEndPage,
+                            useAyahCount: viewModel.useAyahCount,
+                            startAyahInput: viewModel.startAyahInput,
+                            dailyAyahCountInput: viewModel.dailyAyahCountInput,
+                            isAyahModeActive: viewModel.isAyahModeActive,
+                            isSequential: viewModel.isSequential,
+                            calculatedPageCount: viewModel.calculatedPageCount,
                             forecast: forecast,
-                            onSelectMode: syncPagesToMode,
-                            onStartSurahSelected: selectStartSurah,
-                            onEndSurahSelected: selectEndSurah,
+                            onSelectMode: viewModel.syncPagesToMode,
+                            onStartSurahSelected: viewModel.selectStartSurah,
+                            onEndSurahSelected: viewModel.selectEndSurah,
                             onOpenStartSurahPicker: { showStartSurahPicker = true },
                             onOpenEndSurahPicker: { showEndSurahPicker = true },
                             onOpenStartPageInput: { showStartPageInputDialog = true },
                             onOpenEndPageInput: { showEndPageInputDialog = true },
-                            onStartHizbSelected: { hizbNum in
-                                selectedStartHizb = hizbNum
-                                if selectedEndHizb < selectedStartHizb {
-                                    selectedEndHizb = selectedStartHizb
-                                    endPage = QuranStructure.getEndPageForHizb(selectedEndHizb)
-                                }
-                                startPage = QuranStructure.getStartPageForHizb(selectedStartHizb)
-                                if endPage < startPage { endPage = startPage }
-                            },
-                            onEndHizbSelected: { hizbNum in
-                                selectedEndHizb = hizbNum < selectedStartHizb ? selectedStartHizb : hizbNum
-                                endPage = max(startPage, QuranStructure.getEndPageForHizb(selectedEndHizb))
-                            },
-                            onStartJuzSelected: { juzNum in
-                                selectedStartJuz = juzNum
-                                if selectedEndJuz < selectedStartJuz {
-                                    selectedEndJuz = selectedStartJuz
-                                    endPage = QuranStructure.getEndPageForJuz(selectedEndJuz)
-                                }
-                                startPage = QuranStructure.getStartPageForJuz(selectedStartJuz)
-                                if endPage < startPage { endPage = startPage }
-                            },
-                            onEndJuzSelected: { juzNum in
-                                selectedEndJuz = juzNum < selectedStartJuz ? selectedStartJuz : juzNum
-                                endPage = max(startPage, QuranStructure.getEndPageForJuz(selectedEndJuz))
-                            },
-                            onStartPageSelected: { p in
-                                startPage = p
-                                if endPage < startPage { endPage = startPage }
-                            },
-                            onEndPageSelected: { p in
-                                endPage = p < startPage ? startPage : p
-                            },
-                            onQuickPortionSelected: { targetEndPage in
-                                selectionMode = .pages
-                                useAyahCount = false
-                                endPage = min(max(targetEndPage, startPage), QuranStructure.totalPages)
-                            },
-                            onToggleAyahCount: { enabled in
-                                let sameSurah = QuranStructure.getSurahByNumber(selectedStartSurah)
-                                useAyahCount = enabled
-                                if enabled {
-                                    startAyahInput = min(max(startAyahInput, 1), sameSurah.ayahCount)
-                                    dailyAyahCountInput = min(max(dailyAyahCountInput, 1), sameSurah.ayahCount)
-                                } else {
-                                    startPage = sameSurah.startPage
-                                    endPage = sameSurah.endPage
-                                }
-                            },
-                            onStartAyahChanged: { startAyahInput = $0 },
-                            onDailyAyahCountChanged: { dailyAyahCountInput = $0 },
-                            onSequentialChanged: { isSequential = $0 }
+                            onStartHizbSelected: viewModel.selectStartHizb,
+                            onEndHizbSelected: viewModel.selectEndHizb,
+                            onStartJuzSelected: viewModel.selectStartJuz,
+                            onEndJuzSelected: viewModel.selectEndJuz,
+                            onStartPageSelected: viewModel.selectStartPage,
+                            onEndPageSelected: viewModel.selectEndPage,
+                            onQuickPortionSelected: viewModel.selectQuickPortion,
+                            onToggleAyahCount: viewModel.toggleAyahCount,
+                            onStartAyahChanged: { viewModel.startAyahInput = $0 },
+                            onDailyAyahCountChanged: { viewModel.dailyAyahCountInput = $0 },
+                            onSequentialChanged: { viewModel.isSequential = $0 }
                         )
 
-                        let soundSummary = "\(AlarmUiFormatters.formatCompactSoundTitle(selectedSoundTitle)) • \(Int(volumeLevel))%\(isVibrate ? " • اهتزاز" : "")"
+                        let soundSummary = "\(AlarmUiFormatters.formatCompactSoundTitle(viewModel.selectedSoundTitle)) • \(Int(viewModel.volumeLevel))%\(viewModel.isVibrate ? " • اهتزاز" : "")"
                         CollapsibleSettingCard(
                             title: "🔔 النغمة والصوت",
                             summary: soundSummary,
@@ -258,10 +127,10 @@ public struct AddEditAlarmView: View {
                             onToggle: { withAnimation { isSoundSectionExpanded.toggle() } }
                         ) {
                             AlarmAudioAndSoundSection(
-                                volumeLevel: $volumeLevel,
-                                isVibrate: $isVibrate,
-                                selectedSoundUri: selectedSoundUri,
-                                selectedSoundTitle: selectedSoundTitle,
+                                volumeLevel: $viewModel.volumeLevel,
+                                isVibrate: $viewModel.isVibrate,
+                                selectedSoundUri: viewModel.selectedSoundUri,
+                                selectedSoundTitle: viewModel.selectedSoundTitle,
                                 isPlayingPreview: isPlayingPreview,
                                 onVolumeChanged: { newVol in
                                     if isPlayingPreview {
@@ -270,15 +139,15 @@ public struct AddEditAlarmView: View {
                                 },
                                 onVolumeEditingChanged: { editing in
                                     if !editing && !isPlayingPreview {
-                                        playPreview(uriStr: selectedSoundUri, isShort: true)
+                                        playPreview(uriStr: viewModel.selectedSoundUri, isShort: true)
                                     }
                                 },
                                 onTogglePreview: {
-                                    if isPlayingPreview { stopPreview() } else { playPreview(uriStr: selectedSoundUri) }
+                                    if isPlayingPreview { stopPreview() } else { playPreview(uriStr: viewModel.selectedSoundUri) }
                                 },
                                 onSelectPreset: { uriStr, title in
-                                    selectedSoundUri = uriStr
-                                    selectedSoundTitle = AlarmUiFormatters.formatCompactSoundTitle(title)
+                                    viewModel.selectedSoundUri = uriStr
+                                    viewModel.selectedSoundTitle = AlarmUiFormatters.formatCompactSoundTitle(title)
                                     playPreview(uriStr: uriStr)
                                 },
                                 onOpenFileImporter: { showFileImporter = true }
@@ -287,44 +156,27 @@ public struct AddEditAlarmView: View {
 
                         CollapsibleSettingCard(
                             title: "🔁 التكرار",
-                            summary: AlarmUiFormatters.formatRepeatDays(repeatDays),
+                            summary: AlarmUiFormatters.formatRepeatDays(viewModel.repeatDays),
                             isExpanded: isRepeatSectionExpanded,
                             accessibilityId: "section_repeat",
                             onToggle: { withAnimation { isRepeatSectionExpanded.toggle() } }
                         ) {
-                            RepeatSelectionContent(daysList: daysList, repeatDays: $repeatDays)
+                            RepeatSelectionContent(daysList: daysList, repeatDays: $viewModel.repeatDays)
                         }
 
                         CollapsibleSettingCard(
                             title: "🏷️ تسمية المنبه",
-                            summary: label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "ورد القرآن الكريم" : label,
+                            summary: viewModel.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "ورد القرآن الكريم" : viewModel.label,
                             isExpanded: isLabelSectionExpanded,
                             accessibilityId: "section_label",
                             onToggle: { withAnimation { isLabelSectionExpanded.toggle() } }
                         ) {
-                            LabelSelectionContent(label: $label) { preset in
-                                label = preset
-                                if preset.contains("سورة الملك") {
-                                    selectionMode = .surahs
-                                    selectedStartSurah = 67
-                                    selectedEndSurah = 67
-                                    useAyahCount = false
-                                    startPage = 562
-                                    endPage = 564
-                                    isSequential = false
-                                } else if preset.contains("سورة الكهف") {
-                                    selectionMode = .surahs
-                                    selectedStartSurah = 18
-                                    selectedEndSurah = 18
-                                    useAyahCount = false
-                                    startPage = 293
-                                    endPage = 304
-                                    isSequential = false
-                                }
+                            LabelSelectionContent(label: $viewModel.label) { preset in
+                                viewModel.applyLabelPreset(preset)
                             }
                         }
 
-                        if isEditMode, let onDelete, let editAlarm = alarmToEdit {
+                        if viewModel.isEditMode, onDelete != nil, viewModel.alarmToEdit != nil {
                             Button {
                                 showDeleteConfirmDialog = true
                             } label: {
@@ -346,7 +198,7 @@ public struct AddEditAlarmView: View {
                             .padding(.top, 4)
                         }
 
-                        if let err = validationBannerMessage {
+                        if let err = viewModel.validationBannerMessage {
                             Text(err)
                                 .font(QuranTypography.cairo(12, weight: .semibold))
                                 .foregroundColor(QuranColors.dangerRed)
@@ -363,12 +215,11 @@ public struct AddEditAlarmView: View {
             if showStartPageInputDialog {
                 PageDirectInputModal(
                     title: "إدخال صفحة البداية",
-                    initialPage: startPage,
+                    initialPage: viewModel.startPage,
                     minAllowedPage: 1,
                     onDismiss: { showStartPageInputDialog = false },
                     onConfirmPage: { entered in
-                        startPage = entered
-                        if endPage < entered { endPage = entered }
+                        viewModel.selectStartPage(entered)
                     }
                 )
             }
@@ -376,11 +227,11 @@ public struct AddEditAlarmView: View {
             if showEndPageInputDialog {
                 PageDirectInputModal(
                     title: "إدخال صفحة الانتهاء",
-                    initialPage: endPage,
-                    minAllowedPage: startPage,
+                    initialPage: viewModel.effectiveEndPage,
+                    minAllowedPage: viewModel.startPage,
                     onDismiss: { showEndPageInputDialog = false },
                     onConfirmPage: { entered in
-                        endPage = max(entered, startPage)
+                        viewModel.selectEndPage(entered)
                     }
                 )
             }
@@ -389,23 +240,23 @@ public struct AddEditAlarmView: View {
                 saveConfirmationModal
             }
 
-            if showDeleteConfirmDialog, let editAlarm = alarmToEdit {
+            if showDeleteConfirmDialog, let editAlarm = viewModel.alarmToEdit {
                 deleteConfirmationModal(for: editAlarm)
             }
         }
-        .task(id: "\(selectionMode.rawValue)_\(selectedStartSurah)_\(selectedEndSurah)_\(useAyahCount)_\(startAyahInput)_\(dailyAyahCountInput)") {
-            await syncAyahPagesIfActive()
+        .task(id: "\(viewModel.selectionMode.rawValue)_\(viewModel.selectedStartSurah)_\(viewModel.selectedEndSurah)_\(viewModel.useAyahCount)_\(viewModel.startAyahInput)_\(viewModel.dailyAyahCountInput)") {
+            await viewModel.syncAyahPagesIfActive()
         }
         .sheet(isPresented: $showStartSurahPicker) {
             SurahSearchPickerSheet(title: "اختر سورة البداية") { surah in
-                selectStartSurah(surah.number)
+                viewModel.selectStartSurah(surah.number)
             }
             .environment(\.layoutDirection, .rightToLeft)
             .preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showEndSurahPicker) {
             SurahSearchPickerSheet(title: "اختر سورة الانتهاء") { surah in
-                selectEndSurah(surah.number)
+                viewModel.selectEndSurah(surah.number)
             }
             .environment(\.layoutDirection, .rightToLeft)
             .preferredColorScheme(.dark)
@@ -418,21 +269,29 @@ public struct AddEditAlarmView: View {
             if case .success(let urls) = result, let pickedURL = urls.first {
                 if let imported = CustomSoundStorage.importAudio(from: pickedURL) {
                     if let copied = imported.copiedURL {
-                        pendingCopiedURLs.append(copied)
+                        viewModel.pendingCopiedURLs.append(copied)
                     }
-                    selectedSoundUri = imported.uriString
-                    selectedSoundTitle = AlarmUiFormatters.formatCompactSoundTitle(imported.displayName)
+                    viewModel.selectedSoundUri = imported.uriString
+                    viewModel.selectedSoundTitle = AlarmUiFormatters.formatCompactSoundTitle(imported.displayName)
+                    viewModel.validationBannerMessage = nil
                     playPreview(uriStr: imported.uriString)
                 } else {
-                    validationBannerMessage = "تعذر اختيار الملف: تأكد أنه ملف صوتي صالح بحجم أقل من 15 ميجابايت"
+                    viewModel.validationBannerMessage = "تعذر اختيار الملف: تأكد أنه ملف صوتي صالح بحجم أقل من 15 ميجابايت"
                 }
+            }
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .background {
+                stopPreview()
             }
         }
         .onDisappear {
             stopPreview()
-            let keptPath = isAlarmSaved ? selectedSoundUri.flatMap { URL(string: $0)?.path } : nil
-            for url in pendingCopiedURLs where url.path != keptPath {
-                try? FileManager.default.removeItem(at: url)
+            let keptPath = viewModel.isAlarmSaved ? viewModel.selectedSoundUri.flatMap { URL(string: $0)?.path } : nil
+            for url in viewModel.pendingCopiedURLs where url.path != keptPath {
+                if let uri = url.absoluteString as String? {
+                    CustomSoundStorage.deleteIfUnused(uriString: uri, stillReferenced: false)
+                }
             }
         }
     }
@@ -450,7 +309,7 @@ public struct AddEditAlarmView: View {
             }
             .accessibilityLabel("رجوع")
 
-            Text(isEditMode ? "تعديل منبه الورد القرآني" : "ضبط منبه الورد القرآني")
+            Text(viewModel.isEditMode ? "تعديل منبه الورد القرآني" : "ضبط منبه الورد القرآني")
                 .font(QuranTypography.cairo(18, weight: .bold))
                 .foregroundColor(QuranColors.textPrimary)
                 .lineLimit(1)
@@ -460,7 +319,7 @@ public struct AddEditAlarmView: View {
 
             Button {
                 stopPreview()
-                onPreviewAlarm(Int(volumeLevel), isVibrate, selectedSoundUri)
+                onPreviewAlarm(viewModel.buildPreviewConfiguration())
             } label: {
                 Text("معاينة")
                     .font(QuranTypography.cairo(12, weight: .semibold))
@@ -480,10 +339,10 @@ public struct AddEditAlarmView: View {
     }
 
     private var countdownText: some View {
-        let current24 = AlarmUiFormatters.toHour24(hour12: hour12, isAm: isAm)
-        let previewAlarm = AlarmItem(id: 0, hour: current24, minute: minute, repeatDays: repeatDays)
+        let current24 = AlarmUiFormatters.toHour24(hour12: viewModel.hour12, isAm: viewModel.isAm)
+        let previewAlarm = AlarmItem(id: 0, hour: current24, minute: viewModel.minute, repeatDays: viewModel.repeatDays)
         let trigger = previewAlarm.getNextTriggerMillis()
-        let dayName: String? = (1...6).contains(repeatDays.count)
+        let dayName: String? = (1...6).contains(viewModel.repeatDays.count)
             ? AlarmUiFormatters.getDayName(
                 AlarmItem.gregorianCalendar().component(.weekday, from: Date(timeIntervalSince1970: Double(trigger) / 1000.0))
             )
@@ -503,14 +362,14 @@ public struct AddEditAlarmView: View {
     private var bottomBar: some View {
         HStack(spacing: 10) {
             Button {
-                if isCurrentRangeInverted {
-                    validationBannerMessage = "لا يمكن حفظ نطاق معكوس: يجب أن تكون البداية قبل أو مساوية للنهاية"
+                if viewModel.isCurrentRangeInverted {
+                    viewModel.validationBannerMessage = "لا يمكن حفظ نطاق معكوس: يجب أن تكون البداية قبل أو مساوية للنهاية"
                 } else {
-                    validationBannerMessage = nil
+                    viewModel.validationBannerMessage = nil
                     showSaveConfirmDialog = true
                 }
             } label: {
-                Text(isEditMode ? "حفظ التعديلات" : "حفظ المنبه")
+                Text(viewModel.isEditMode ? "حفظ التعديلات" : "حفظ المنبه")
                     .font(QuranTypography.cairo(16, weight: .semibold))
                     .foregroundColor(QuranColors.ctaText)
                     .frame(maxWidth: .infinity)
@@ -518,7 +377,7 @@ public struct AddEditAlarmView: View {
                     .background(QuranColors.ctaBg)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
-            .disabled(isSaving)
+            .disabled(viewModel.isSaving)
             .accessibilityIdentifier("save_alarm_button")
 
             Button {
@@ -547,28 +406,33 @@ public struct AddEditAlarmView: View {
     }
 
     private var saveConfirmationModal: some View {
-        let isVeryLarge = calculatedPageCount > 20
-        let isModeratelyLarge = (11...20).contains(calculatedPageCount)
+        let count = viewModel.calculatedPageCount
+        let isVeryLarge = count > 20
+        let isModeratelyLarge = (11...20).contains(count)
         let rangeText: String = {
-            if isAyahModeActive {
-                let surah = QuranStructure.getSurahByNumber(selectedStartSurah)
-                let safeStart = min(max(startAyahInput, 1), surah.ayahCount)
-                let safeDaily = min(max(dailyAyahCountInput, 1), surah.ayahCount)
-                let safeEnd = QuranStructure.computeEndAyah(surahNumber: selectedStartSurah, startAyah: safeStart, dailyAyahCount: safeDaily) ?? safeStart
+            if viewModel.isAyahModeActive {
+                let surah = QuranStructure.getSurahByNumber(viewModel.selectedStartSurah)
+                let safeStart = min(max(viewModel.startAyahInput, 1), surah.ayahCount)
+                let safeDaily = min(max(viewModel.dailyAyahCountInput, 1), surah.ayahCount)
+                let safeEnd = QuranStructure.computeEndAyah(
+                    surahNumber: viewModel.selectedStartSurah,
+                    startAyah: safeStart,
+                    dailyAyahCount: safeDaily
+                ) ?? safeStart
                 return "سورة \(surah.nameArabic) • من آية \(safeStart) إلى آية \(safeEnd) (\(AlarmUiFormatters.formatAyahsCount(safeDaily)))"
             }
-            return AlarmUiFormatters.formatPageRangeSummary(startPage: startPage, endPage: endPage)
+            return AlarmUiFormatters.formatPageRangeSummary(startPage: viewModel.startPage, endPage: viewModel.effectiveEndPage)
         }()
         let estimatedTime: String = {
-            if isAyahModeActive {
-                let surah = QuranStructure.getSurahByNumber(selectedStartSurah)
+            if viewModel.isAyahModeActive {
+                let surah = QuranStructure.getSurahByNumber(viewModel.selectedStartSurah)
                 return AlarmUiFormatters.formatEstimatedReadingTime(
-                    pageCount: calculatedPageCount,
-                    ayahCount: min(max(dailyAyahCountInput, 1), surah.ayahCount),
+                    pageCount: count,
+                    ayahCount: min(max(viewModel.dailyAyahCountInput, 1), surah.ayahCount),
                     surahTotalAyahs: surah.ayahCount
                 )
             }
-            return AlarmUiFormatters.formatEstimatedReadingTime(pageCount: calculatedPageCount)
+            return AlarmUiFormatters.formatEstimatedReadingTime(pageCount: count)
         }()
 
         return ZStack {
@@ -582,7 +446,7 @@ public struct AddEditAlarmView: View {
                     Text("النطاق المختار: \(rangeText)")
                         .font(QuranTypography.cairo(14, weight: .semibold))
                         .foregroundColor(QuranColors.textPrimary)
-                    Text("عدد الصفحات الإجمالي: \(AlarmUiFormatters.formatPagesCount(calculatedPageCount))")
+                    Text("عدد الصفحات الإجمالي: \(AlarmUiFormatters.formatPagesCount(count))")
                         .font(QuranTypography.cairo(13, weight: .medium))
                         .foregroundColor(QuranColors.activePillText)
                     Text("الوقت التقريبي للقراءة: \(estimatedTime)")
@@ -602,8 +466,8 @@ public struct AddEditAlarmView: View {
                     let warnColor = isVeryLarge ? QuranColors.dangerRed : QuranColors.warningOrange
                     let warnBg = isVeryLarge ? QuranColors.dangerRedBg : QuranColors.warningOrangeBg
                     let warnMsg = isVeryLarge
-                        ? "تحذير: حجم الورد كبير جداً (\(AlarmUiFormatters.formatPagesCount(calculatedPageCount)))! لن يتم إغلاق شاشة المنبه إلا بعد إتمام قراءة هذا الورد كاملاً."
-                        : "تنبيه: الورد المختار كبير نسبياً (\(AlarmUiFormatters.formatPagesCount(calculatedPageCount))). يرجى التأكد قبل الحفظ."
+                        ? "تحذير: حجم الورد كبير جداً (\(AlarmUiFormatters.formatPagesCount(count)))! لن يتم إغلاق شاشة المنبه إلا بعد إتمام قراءة هذا الورد كاملاً."
+                        : "تنبيه: الورد المختار كبير نسبياً (\(AlarmUiFormatters.formatPagesCount(count))). يرجى التأكد قبل الحفظ."
                     Text(warnMsg)
                         .font(QuranTypography.cairo(13, weight: .semibold))
                         .foregroundColor(warnColor)
@@ -630,7 +494,7 @@ public struct AddEditAlarmView: View {
                             .background(isVeryLarge ? QuranColors.dangerRed : QuranColors.ctaBg)
                             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
-                    .disabled(isSaving)
+                    .disabled(viewModel.isSaving)
                     .accessibilityIdentifier("confirm_save_wird_button")
 
                     Button {
@@ -713,95 +577,6 @@ public struct AddEditAlarmView: View {
         }
     }
 
-    // MARK: - Helpers
-
-    private func syncPagesToMode(_ mode: WirdSelectionMode) {
-        selectionMode = mode
-        if mode != .surahs {
-            useAyahCount = false
-        }
-        switch mode {
-        case .surahs:
-            if !(selectedStartSurah == selectedEndSurah && useAyahCount) {
-                let sPage = QuranStructure.getSurahByNumber(selectedStartSurah).startPage
-                let ePage = QuranStructure.getSurahByNumber(selectedEndSurah).endPage
-                startPage = sPage
-                endPage = max(sPage, ePage)
-            }
-        case .ahzab:
-            let sPage = QuranStructure.getStartPageForHizb(selectedStartHizb)
-            let ePage = QuranStructure.getEndPageForHizb(selectedEndHizb)
-            startPage = sPage
-            endPage = max(sPage, ePage)
-        case .ajzaa:
-            let sPage = QuranStructure.getStartPageForJuz(selectedStartJuz)
-            let ePage = QuranStructure.getEndPageForJuz(selectedEndJuz)
-            startPage = sPage
-            endPage = max(sPage, ePage)
-        case .pages:
-            break
-        }
-    }
-
-    private func selectStartSurah(_ surahNum: Int) {
-        selectedStartSurah = surahNum
-        if selectedEndSurah < selectedStartSurah {
-            selectedEndSurah = selectedStartSurah
-            endPage = QuranStructure.getSurahByNumber(selectedEndSurah).endPage
-        }
-        if selectedStartSurah != selectedEndSurah {
-            useAyahCount = false
-        } else {
-            let maxAyahs = QuranStructure.getSurahByNumber(surahNum).ayahCount
-            startAyahInput = min(max(startAyahInput, 1), maxAyahs)
-            dailyAyahCountInput = min(max(dailyAyahCountInput, 1), maxAyahs)
-        }
-        if !useAyahCount {
-            let sPage = QuranStructure.getSurahByNumber(selectedStartSurah).startPage
-            startPage = sPage
-            if endPage < sPage {
-                endPage = max(QuranStructure.getSurahByNumber(selectedEndSurah).endPage, sPage)
-            }
-        }
-    }
-
-    private func selectEndSurah(_ surahNum: Int) {
-        let valid = surahNum < selectedStartSurah ? selectedStartSurah : surahNum
-        selectedEndSurah = valid
-        if selectedStartSurah != selectedEndSurah {
-            useAyahCount = false
-        } else {
-            let maxAyahs = QuranStructure.getSurahByNumber(valid).ayahCount
-            startAyahInput = min(max(startAyahInput, 1), maxAyahs)
-            dailyAyahCountInput = min(max(dailyAyahCountInput, 1), maxAyahs)
-        }
-        if !useAyahCount {
-            let ePage = QuranStructure.getSurahByNumber(selectedEndSurah).endPage
-            endPage = max(startPage, ePage)
-        }
-    }
-
-    private func syncAyahPagesIfActive() async {
-        guard isAyahModeActive else { return }
-        let surah = QuranStructure.getSurahByNumber(selectedStartSurah)
-        let safeStart = min(max(startAyahInput, 1), surah.ayahCount)
-        let safeEnd = QuranStructure.computeEndAyah(
-            surahNumber: selectedStartSurah,
-            startAyah: safeStart,
-            dailyAyahCount: dailyAyahCountInput
-        ) ?? safeStart
-        if let range = await Task.detached(priority: .userInitiated, operation: {
-            AyahInfoDatabase.shared.getAyahRangeInfo(
-                surahNumber: selectedStartSurah,
-                startAyah: safeStart,
-                endAyah: safeEnd
-            )
-        }).value {
-            startPage = range.startPage
-            endPage = max(range.startPage, range.endPage)
-        }
-    }
-
     private func stopPreview() {
         audioManager.stopAlarm()
         isPlayingPreview = false
@@ -812,10 +587,10 @@ public struct AddEditAlarmView: View {
         isPlayingPreview = true
         audioManager.previewSound(
             soundUriString: uriStr,
-            volumeLevel: Int(volumeLevel),
+            volumeLevel: Int(viewModel.volumeLevel),
             durationMs: isShort ? 2000 : nil,
             onError: {
-                validationBannerMessage = "تعذر تشغيل النغمة المختارة"
+                viewModel.validationBannerMessage = "تعذر تشغيل النغمة المختارة"
             },
             onComplete: {
                 isPlayingPreview = false
@@ -824,81 +599,17 @@ public struct AddEditAlarmView: View {
     }
 
     private func persistAndSave() {
-        guard !isSaving else { return }
-        if isCurrentRangeInverted {
-            validationBannerMessage = "لا يمكن حفظ نطاق معكوس: يجب أن تكون البداية قبل أو مساوية للنهاية"
-            return
-        }
-        isSaving = true
+        guard !viewModel.isSaving else { return }
+        viewModel.isSaving = true
         stopPreview()
 
         Task {
-            defer { isSaving = false }
-            var resolvedStartPage = startPage
-            var resolvedEndPage = endPage
-
-            let savedSurahNumber: Int? = isAyahModeActive ? selectedStartSurah : nil
-            let savedMaxAyahs = savedSurahNumber.map { QuranStructure.getSurahByNumber($0).ayahCount }
-            let savedStartAyah = savedMaxAyahs.map { min(max(startAyahInput, 1), $0) }
-            let savedDailyAyahCount = savedMaxAyahs.map { min(max(dailyAyahCountInput, 1), $0) }
-
-            if let surahNum = savedSurahNumber, let sAyah = savedStartAyah, let daily = savedDailyAyahCount {
-                let endAyah = QuranStructure.computeEndAyah(surahNumber: surahNum, startAyah: sAyah, dailyAyahCount: daily) ?? sAyah
-                if let range = await Task.detached(priority: .userInitiated, operation: {
-                    AyahInfoDatabase.shared.getAyahRangeInfo(surahNumber: surahNum, startAyah: sAyah, endAyah: endAyah)
-                }).value {
-                    resolvedStartPage = range.startPage
-                    resolvedEndPage = range.endPage
-                }
+            defer { viewModel.isSaving = false }
+            if let savedAlarm = await viewModel.buildAlarmForSave() {
+                viewModel.isAlarmSaved = true
+                onSave(savedAlarm)
             }
-
-            guard QuranStructure.isValidNonInvertedRange(startPage: resolvedStartPage, endPage: resolvedEndPage) else {
-                validationBannerMessage = "لا يمكن حفظ نطاق معكوس: يجب أن تكون البداية قبل أو مساوية للنهاية"
-                return
-            }
-
-            let final24Hour = AlarmUiFormatters.toHour24(hour12: hour12, isAm: isAm)
-            let idToSave = alarmToEdit?.id ?? generateSafeAlarmId(existingAlarmIds: existingAlarmIds)
-            let finalPageCount = (try? QuranStructure.computeNonInvertedPageCount(
-                startPage: resolvedStartPage,
-                endPage: resolvedEndPage
-            )) ?? 1
-            let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
-
-            let candidate = AlarmItem(
-                id: idToSave,
-                hour: final24Hour,
-                minute: minute,
-                repeatDays: repeatDays,
-                isEnabled: true,
-                isVibrationEnabled: isVibrate,
-                label: trimmedLabel.isEmpty ? "ورد القرآن الكريم" : trimmedLabel,
-                targetPage: resolvedStartPage,
-                startPage: resolvedStartPage,
-                pageCount: finalPageCount,
-                volumeLevel: Int(volumeLevel),
-                soundUri: selectedSoundUri,
-                isSequential: isSequential,
-                soundTitle: AlarmUiFormatters.formatCompactSoundTitle(selectedSoundTitle),
-                wirdSurahNumber: savedSurahNumber,
-                startAyah: savedStartAyah,
-                dailyAyahCount: savedDailyAyahCount
-            )
-            let explicitTrigger: Int64? = repeatDays.isEmpty ? candidate.getNextTriggerMillis() : nil
-            let savedAlarm = candidate.copyWith(explicitTriggerMillis: .some(explicitTrigger))
-            isAlarmSaved = true
-            onSave(savedAlarm)
         }
-    }
-
-    private func generateSafeAlarmId(existingAlarmIds: Set<Int>) -> Int {
-        let startCandidate = max(Int(AlarmItem.currentMillis() % 99_999), 1)
-        var candidate = startCandidate
-        for _ in 0..<99_999 {
-            if !existingAlarmIds.contains(candidate) { return candidate }
-            candidate = (candidate % 99_999) + 1
-        }
-        return startCandidate
     }
 }
 
@@ -942,7 +653,9 @@ private struct PageDirectInputModal: View {
                 TextField("مثال: 293", text: Binding(
                     get: { inputText },
                     set: { raw in
-                        inputText = String(raw.filter(\.isNumber).prefix(3))
+                        let asciiDigits = AlarmUiFormatters.normalizeDigitsToASCII(raw)
+                            .filter { $0 >= "0" && $0 <= "9" }
+                        inputText = String(asciiDigits.prefix(3))
                         errorMessage = nil
                     }
                 ))
@@ -966,7 +679,8 @@ private struct PageDirectInputModal: View {
 
                 HStack(spacing: 10) {
                     Button {
-                        guard let parsed = Int(inputText), (1...QuranStructure.totalPages).contains(parsed) else {
+                        let normalized = AlarmUiFormatters.normalizeDigitsToASCII(inputText)
+                        guard let parsed = Int(normalized), (1...QuranStructure.totalPages).contains(parsed) else {
                             errorMessage = "يرجى إدخال رقم صفحة صحيح بين 1 و \(QuranStructure.totalPages)"
                             return
                         }

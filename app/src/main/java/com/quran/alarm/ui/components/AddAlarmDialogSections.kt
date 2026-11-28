@@ -63,13 +63,13 @@ import com.quran.alarm.alarm.domain.model.AlarmSoundPresets
 import com.quran.alarm.alarm.domain.model.KhatmaForecast
 import com.quran.alarm.alarm.domain.model.QuranStructure
 import com.quran.alarm.alarm.domain.model.WirdSelectionMode
+import com.quran.alarm.alarm.ui.viewmodel.AlarmLabelPreset
 import com.quran.alarm.ui.AlarmUiFormatters
 import com.quran.alarm.ui.theme.GoldBadgeSurface
 import com.quran.alarm.ui.theme.QuranColors
 import com.quran.alarm.ui.theme.QuranSelectablePill
 import com.quran.alarm.ui.theme.quranSwitchColors
 import java.util.Calendar
-import kotlin.math.ceil
 
 @Composable
 internal fun WirdConfigurationSection(
@@ -573,13 +573,11 @@ internal fun WirdLivePreviewBox(
                 val safeDailyAyah = dailyAyahCountInput.coerceIn(1, sameSurah.ayahCount)
                 val safeEndAyah = QuranStructure.computeEndAyah(selectedStartSurah, safeStartAyah, safeDailyAyah)
                     ?: safeStartAyah
-                val remainingAyahs = sameSurah.ayahCount - safeStartAyah + 1
-                val daysToFinish = ceil(remainingAyahs.toDouble() / safeDailyAyah.toDouble()).toInt()
-                val ayahForecastText = if (remainingAyahs <= safeDailyAyah) {
-                    "اليوم إتمام سورة ${sameSurah.nameArabic} بإذن الله!"
-                } else {
-                    "إتمام سورة ${sameSurah.nameArabic} خلال ${AlarmUiFormatters.formatDaysCount(daysToFinish)} (${AlarmUiFormatters.formatAyahsCount(remainingAyahs)} متبقية)"
-                }
+                val surahForecast = QuranStructure.calculateSurahWirdForecast(
+                    surahNumber = selectedStartSurah,
+                    startAyah = safeStartAyah,
+                    dailyAyahs = safeDailyAyah
+                )
                 val estimatedTime = AlarmUiFormatters.formatEstimatedReadingTime(
                     pageCount = calculatedPageCount,
                     ayahCount = safeDailyAyah,
@@ -605,7 +603,7 @@ internal fun WirdLivePreviewBox(
                     color = QuranColors.ActivePillText
                 )
                 Text(
-                    text = ayahForecastText,
+                    text = surahForecast.forecastSummary,
                     fontSize = 12.sp,
                     color = QuranColors.GoldBadgeText,
                     lineHeight = 18.sp
@@ -967,22 +965,17 @@ internal fun RepeatSelectionContent(
 internal fun LabelSelectionContent(
     label: String,
     onLabelChanged: (String) -> Unit,
-    onPresetSelected: (String) -> Unit
+    onPresetSelected: (AlarmLabelPreset) -> Unit
 ) {
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        listOf(
-            "صلاة الفجر والورد القرآني",
-            "قيام الليل والورد القرآني",
-            "سورة الملك قبل النوم",
-            "سورة الكهف الجمعة"
-        ).forEach { preset ->
+        AlarmLabelPreset.ALL_PRESETS.forEach { preset ->
             QuranSelectablePill(
-                text = preset,
-                selected = label == preset,
+                text = preset.title,
+                selected = label == preset.title,
                 onClick = { onPresetSelected(preset) },
                 fontSize = 12.sp
             )
@@ -1085,7 +1078,9 @@ internal fun PageDirectInputDialog(
                     OutlinedTextField(
                         value = inputText,
                         onValueChange = { raw ->
-                            inputText = raw.filter { it.isDigit() }.take(3)
+                            inputText = AlarmUiFormatters.normalizeDigitsToAscii(raw)
+                                .filter { it in '0'..'9' }
+                                .take(3)
                             errorMessage = null
                         },
                         placeholder = {
@@ -1122,7 +1117,7 @@ internal fun PageDirectInputDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val parsed = inputText.toIntOrNull()
+                    val parsed = AlarmUiFormatters.normalizeDigitsToAscii(inputText).toIntOrNull()
                     when {
                         parsed == null || parsed !in 1..QuranStructure.TOTAL_PAGES -> {
                             errorMessage = "يرجى إدخال رقم صفحة صحيح بين 1 و ${QuranStructure.TOTAL_PAGES}"

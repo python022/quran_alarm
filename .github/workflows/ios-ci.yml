@@ -3,8 +3,20 @@ name: iOS CI & Simulator Quality Gates
 on:
   push:
     branches: [ main, 'ios-*' ]
+    paths:
+      - 'ios/**'
+      - 'app/src/main/assets/quran/**'
+      - 'app/src/main/res/font/**'
+      - 'app/src/main/res/raw/**'
+      - '.github/workflows/ios-ci.yml'
   pull_request:
     branches: [ main ]
+    paths:
+      - 'ios/**'
+      - 'app/src/main/assets/quran/**'
+      - 'app/src/main/res/font/**'
+      - 'app/src/main/res/raw/**'
+      - '.github/workflows/ios-ci.yml'
   workflow_dispatch:
 
 jobs:
@@ -18,13 +30,13 @@ jobs:
       - name: Verify Zero Network APIs in iOS Swift Sources
         run: |
           echo "Checking ios/QuranAlarm Swift sources for prohibited network APIs..."
-          if grep -rnE "URLSession|NWConnection|WKWebView|CFNetwork|NSURLConnection|CFSocket|http://|https://" ios/QuranAlarm/ --include="*.swift" 2>/dev/null; then
+          if grep -rnE "URLSession|URLRequest|NWConnection|NWPathMonitor|WKWebView|SFSafariViewController|CFNetwork|NSURLConnection|CFSocket|SocketPort|NetService|AsyncImage|Data\(contentsOf:|String\(contentsOf:|AVPlayer\(url:|AVPlayerItem\(url:|http://|https://" ios/QuranAlarm/ --include="*.swift" 2>/dev/null; then
             echo "ERROR: Prohibited network API or URL found in iOS production sources!"
             exit 1
           fi
           echo "PASS: iOS production Swift sources are 100% air-gapped."
 
-      - name: Verify Info.plist & Privacy Manifest
+      - name: Verify Info.plist, Entitlements & Privacy Manifest
         run: |
           python3 - <<'PY'
           import plistlib
@@ -32,21 +44,37 @@ jobs:
               info = plistlib.load(f)
           ats = info.get("NSAppTransportSecurity", {})
           assert ats.get("NSAllowsArbitraryLoads") is False, "NSAllowsArbitraryLoads must be false"
+          assert "audio" not in info.get("UIBackgroundModes", []), "UIBackgroundModes must not declare audio"
           fonts = info.get("UIAppFonts", [])
           for required in ["cairo_regular.ttf", "cairo_medium.ttf", "cairo_semibold.ttf", "cairo_bold.ttf"]:
               assert required in fonts, f"Missing {required} in UIAppFonts"
+
+          with open("ios/QuranAlarm/QuranAlarm.entitlements", "rb") as f:
+              ent = plistlib.load(f)
+          assert ent.get("com.apple.developer.usernotifications.time-sensitive") is True, \
+              "Time-Sensitive notifications entitlement must be enabled"
 
           with open("ios/QuranAlarm/PrivacyInfo.xcprivacy", "rb") as f:
               priv = plistlib.load(f)
           assert priv.get("NSPrivacyTracking") is False, "NSPrivacyTracking must be false"
           assert priv.get("NSPrivacyCollectedDataTypes") == [], "NSPrivacyCollectedDataTypes must be empty"
-          print("PASS: Info.plist and PrivacyInfo.xcprivacy verified.")
+
+          api_reasons = {
+              entry.get("NSPrivacyAccessedAPIType"): set(entry.get("NSPrivacyAccessedAPITypeReasons", []))
+              for entry in priv.get("NSPrivacyAccessedAPITypes", [])
+          }
+          assert "CA92.1" in api_reasons.get("NSPrivacyAccessedAPICategoryUserDefaults", set()), \
+              "PrivacyInfo.xcprivacy must declare UserDefaults reason CA92.1"
+          assert "C617.1" in api_reasons.get("NSPrivacyAccessedAPICategoryFileTimestamp", set()), \
+              "PrivacyInfo.xcprivacy must declare FileTimestamp reason C617.1"
+          print("PASS: Info.plist, QuranAlarm.entitlements, and PrivacyInfo.xcprivacy verified.")
           PY
 
       - name: Verify Essential iOS Repository Files
         run: |
           test -f roadmap.md || exit 1
           test -f ios/project.yml || exit 1
+          test -f ios/QuranAlarm/QuranAlarm.entitlements || exit 1
           test -f ios/scripts/prepare_ios_resources.sh || exit 1
           test -f ios/scripts/package_unsigned_ipa.sh || exit 1
           test -f ios/QuranAlarm/Assets.xcassets/AppIcon.appiconset/AppIcon.png || exit 1

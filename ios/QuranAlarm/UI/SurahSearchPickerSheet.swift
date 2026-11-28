@@ -8,6 +8,14 @@ public func normalizeArabicForSearch(_ input: String) -> String {
         if (0x064B...0x065F).contains(v) || v == 0x0670 || v == 0x0640 {
             continue
         }
+        if (0x0660...0x0669).contains(v) {
+            result.unicodeScalars.append(UnicodeScalar(0x0030 + (v - 0x0660))!)
+            continue
+        }
+        if (0x06F0...0x06F9).contains(v) {
+            result.unicodeScalars.append(UnicodeScalar(0x0030 + (v - 0x06F0))!)
+            continue
+        }
         switch scalar {
         case "أ", "إ", "آ", "ٱ":
             result.append("ا")

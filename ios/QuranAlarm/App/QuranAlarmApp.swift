@@ -3,6 +3,7 @@ import SwiftUI
 
 @main
 public struct QuranAlarmApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var alarmViewModel: AlarmViewModel
     @StateObject private var sessionCoordinator: AlarmSessionCoordinator
 
@@ -23,7 +24,10 @@ public struct QuranAlarmApp: App {
             sessionStore.clearSession()
         }
 
-        let iosScheduler = IOSAlarmSchedulerImpl(isUITestMode: uiTestMode)
+        let iosScheduler = IOSAlarmSchedulerImpl(
+            isUITestMode: uiTestMode,
+            activeAlarmsProvider: { repo.getActiveAlarms() }
+        )
         let activeScheduler: AlarmScheduler = uiTestMode ? NoOpAlarmScheduler() : iosScheduler
 
         if !uiTestMode {
@@ -62,12 +66,8 @@ public struct QuranAlarmApp: App {
                         onDismiss: { alarmViewModel.dismissDialog() },
                         onSave: { saved in alarmViewModel.saveAlarm(saved) },
                         onDelete: { id in alarmViewModel.deleteAlarm(id) },
-                        onPreviewAlarm: { vol, vibrate, soundUri in
-                            sessionCoordinator.presentPreview(
-                                volumeLevel: vol,
-                                isVibrate: vibrate,
-                                soundUri: soundUri
-                            )
+                        onPreviewAlarm: { previewConfig in
+                            sessionCoordinator.presentPreview(config: previewConfig)
                         }
                     )
                     .accessibilityHidden(sessionCoordinator.isPresentingAlert)
@@ -93,8 +93,23 @@ public struct QuranAlarmApp: App {
                         alarmViewModel.refreshDeviceReadiness()
                     }
                     sessionCoordinator.restoreActiveSessionIfNeeded()
+                    sessionCoordinator.rescheduleAllActiveAlarmsOnTimeChange()
                 }
                 alarmViewModel.refreshDeviceReadiness()
+            }
+            .onChange(of: scenePhase) { newPhase in
+                switch newPhase {
+                case .active:
+                    alarmViewModel.refreshDeviceReadiness()
+                    alarmViewModel.updateCountdown()
+                    if !isUITestMode {
+                        sessionCoordinator.handleAppDidBecomeActive()
+                    }
+                case .background:
+                    sessionCoordinator.handleAppDidEnterBackground()
+                default:
+                    break
+                }
             }
             .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) { _ in
                 alarmViewModel.updateCountdown()

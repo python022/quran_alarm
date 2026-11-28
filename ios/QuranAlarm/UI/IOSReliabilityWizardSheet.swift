@@ -39,7 +39,8 @@ public struct IOSReliabilityWizardSheet: View {
 
                     stepRow(
                         title: "إذن الإشعارات",
-                        isGranted: status.isNotificationsAuthorized,
+                        statusText: status.isNotificationsAuthorized ? "مفعّل ✓" : "يتطلب تفعيل",
+                        isOk: status.isNotificationsAuthorized,
                         actionLabel: "فتح الإعدادات"
                     ) {
                         IOSDeviceReadinessHelper.openAppNotificationSettings()
@@ -47,25 +48,47 @@ public struct IOSReliabilityWizardSheet: View {
 
                     stepRow(
                         title: "تفعيل صوت الإشعارات",
-                        isGranted: status.isSoundEnabled,
+                        statusText: status.isSoundEnabled ? "مفعّل ✓" : "يتطلب تفعيل",
+                        isOk: status.isSoundEnabled,
                         actionLabel: "فتح الإعدادات"
                     ) {
                         IOSDeviceReadinessHelper.openAppNotificationSettings()
                     }
 
-                    stepRow(
-                        title: "الإشعارات الحساسة للوقت (Time-Sensitive)",
-                        isGranted: status.isTimeSensitiveEnabled,
-                        actionLabel: "فتح الإعدادات"
-                    ) {
-                        IOSDeviceReadinessHelper.openAppNotificationSettings()
+                    if status.isTimeSensitiveSupported {
+                        stepRow(
+                            title: "الإشعارات الحساسة للوقت (Time-Sensitive)",
+                            statusText: status.isTimeSensitiveEnabled ? "مفعّل ✓" : "يتطلب تفعيل",
+                            isOk: status.isTimeSensitiveEnabled,
+                            actionLabel: "فتح الإعدادات"
+                        ) {
+                            IOSDeviceReadinessHelper.openAppNotificationSettings()
+                        }
+                    } else {
+                        stepRow(
+                            title: "الإشعارات الحساسة للوقت (Time-Sensitive)",
+                            statusText: "يتطلب تفعيل صلاحية Time-Sensitive في ملف التوقيع",
+                            isOk: false,
+                            actionLabel: nil,
+                            onAction: {}
+                        )
+                    }
+
+                    if status.isOutputVolumeLow {
+                        stepRow(
+                            title: "مستوى صوت الوسائط في الآيفون",
+                            statusText: "تنبيه: مستوى صوت الجهاز منخفض حالياً، يُنصح برفع الصوت لضمان وضوح الرنين داخل التطبيق",
+                            isOk: false,
+                            actionLabel: nil,
+                            onAction: {}
+                        )
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text("ملاحظات مهمة لنظام iOS:")
                             .font(QuranTypography.cairo(13, weight: .semibold))
                             .foregroundColor(QuranColors.goldBadgeText)
-                        Text("• تأكد من إلغاء زر الصامت الجانبي ليصل صوت إشعار القفل بوضوح.\n• عند فتح شاشة المنبه داخل التطبيق، يعمل الصوت مباشرة عبر مسار الوسائط ويتوقف تلقائياً بمجرد ضغط «بدء قراءة الورد».")
+                        Text("• تأكد من إلغاء زر الصامت الجانبي ليصل صوت إشعار القفل بوضوح.\n• ارفع مستوى صوت الوسائط في الجهاز لأن شريط درجة الصوت يضبط نسبة الصوت داخل التطبيق.\n• عند فتح شاشة المنبه داخل التطبيق، يعمل الصوت مباشرة عبر مسار الوسائط ويتوقف تلقائياً بمجرد ضغط «بدء قراءة الورد».")
                             .font(QuranTypography.cairo(12, weight: .regular))
                             .foregroundColor(QuranColors.textSecondary)
                             .lineSpacing(4)
@@ -100,8 +123,9 @@ public struct IOSReliabilityWizardSheet: View {
 
     private func stepRow(
         title: String,
-        isGranted: Bool,
-        actionLabel: String,
+        statusText: String,
+        isOk: Bool,
+        actionLabel: String?,
         onAction: @escaping () -> Void
     ) -> some View {
         HStack {
@@ -109,12 +133,12 @@ public struct IOSReliabilityWizardSheet: View {
                 Text(title)
                     .font(QuranTypography.cairo(13, weight: .medium))
                     .foregroundColor(QuranColors.textPrimary)
-                Text(isGranted ? "مفعّل ✓" : "يتطلب تفعيل")
+                Text(statusText)
                     .font(QuranTypography.cairo(11, weight: .regular))
-                    .foregroundColor(isGranted ? QuranColors.activePillText : QuranColors.warningOrange)
+                    .foregroundColor(isOk ? QuranColors.activePillText : QuranColors.warningOrange)
             }
             Spacer()
-            if !isGranted {
+            if !isOk, let actionLabel {
                 Button(actionLabel, action: onAction)
                     .font(QuranTypography.cairo(12, weight: .semibold))
                     .foregroundColor(QuranColors.activePillText)

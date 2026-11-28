@@ -59,7 +59,11 @@ public enum AlarmSoundPresets {
         }
     }
 
-    public static func resolveAudioURL(for uriString: String?, bundle: Bundle = .main) -> URL? {
+    public static func resolveAudioURL(
+        for uriString: String?,
+        bundle: Bundle = .main,
+        customSoundsDirOverride: URL? = nil
+    ) -> URL? {
         if let baseName = bundledResourceBaseName(for: uriString) {
             return bundle.url(forResource: baseName, withExtension: "m4a")
                 ?? bundle.url(forResource: baseName, withExtension: "m4a", subdirectory: "Sounds")
@@ -73,26 +77,57 @@ public enum AlarmSoundPresets {
                 return nil
             }
             if scheme == "file" {
-                return CustomSoundStorage.resolveSafeCustomSoundURL(uriString: uri)
+                return CustomSoundStorage.resolveSafeCustomSoundURL(
+                    uriString: uri,
+                    customSoundsDirOverride: customSoundsDirOverride
+                )
             }
             return nil
         }
         return nil
     }
 
-    public static func notificationSoundFileName(for uriString: String?) -> String? {
-        guard let baseName = bundledResourceBaseName(for: uriString) else {
+    public static func notificationSoundFileName(
+        for uriString: String?,
+        customSoundsDirOverride: URL? = nil,
+        librarySoundsDirOverride: URL? = nil
+    ) -> String? {
+        if let baseName = bundledResourceBaseName(for: uriString) {
+            return "\(baseName)_28s.caf"
+        }
+        guard let uri = uriString,
+              let parsed = URL(string: uri),
+              let scheme = parsed.scheme?.lowercased(),
+              !blockedSchemes.contains(scheme),
+              scheme == "file" else {
             return nil
         }
-        return "\(baseName)_30s.caf"
+        return CustomSoundStorage.notificationSoundFileName(
+            for: uri,
+            customSoundsDirOverride: customSoundsDirOverride,
+            librarySoundsDirOverride: librarySoundsDirOverride
+        )
     }
 
-    public static func notificationSound(for uriString: String?, bundle: Bundle = .main) -> UNNotificationSound {
-        if let cafName = notificationSoundFileName(for: uriString) {
+    public static func notificationSound(
+        for uriString: String?,
+        bundle: Bundle = .main,
+        customSoundsDirOverride: URL? = nil,
+        librarySoundsDirOverride: URL? = nil
+    ) -> UNNotificationSound {
+        if bundledResourceBaseName(for: uriString) != nil,
+           let cafName = notificationSoundFileName(for: uriString) {
             let base = cafName.replacingOccurrences(of: ".caf", with: "")
-            if bundle.url(forResource: base, withExtension: "caf") != nil {
+            if bundle.url(forResource: base, withExtension: "caf") != nil
+                || bundle.url(forResource: base, withExtension: "caf", subdirectory: "Sounds") != nil {
                 return UNNotificationSound(named: UNNotificationSoundName(rawValue: cafName))
             }
+        } else if let customCaf = notificationSoundFileName(
+            for: uriString,
+            customSoundsDirOverride: customSoundsDirOverride,
+            librarySoundsDirOverride: librarySoundsDirOverride
+        ) {
+            return UNNotificationSound(named: UNNotificationSoundName(rawValue: customCaf))
         }
         return .default
     }

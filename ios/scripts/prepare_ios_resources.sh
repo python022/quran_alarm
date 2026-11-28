@@ -69,9 +69,10 @@ ffmpeg -y -loglevel error -i "$ANDROID_RAW_DIR/calm_tone.webm" -vn -c:a aac -b:a
 for tone_name in adhan_fajr eid_takbeer quran_alert calm_tone; do
   src_m4a="$OUT_SOUNDS_DIR/${tone_name}.m4a"
   tmp_wav="$TMP_DIR/${tone_name}_28s.wav"
-  out_caf="$OUT_SOUNDS_DIR/${tone_name}_30s.caf"
+  out_caf="$OUT_SOUNDS_DIR/${tone_name}_28s.caf"
 
-  ffmpeg -y -loglevel error -i "$src_m4a" -t 28 -vn -ac 1 -ar 22050 -c:a pcm_s16le "$tmp_wav"
+  rm -f "$OUT_SOUNDS_DIR/${tone_name}_30s.caf"
+  ffmpeg -y -loglevel error -i "$src_m4a" -t 28 -vn -af "afade=t=out:st=26.5:d=1.5" -ac 1 -ar 22050 -c:a pcm_s16le "$tmp_wav"
   if [ -x /usr/bin/afconvert ]; then
     /usr/bin/afconvert -f caff -d ima4 "$tmp_wav" "$out_caf"
   else

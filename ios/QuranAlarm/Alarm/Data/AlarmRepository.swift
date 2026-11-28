@@ -40,7 +40,7 @@ public final class AlarmRepositoryImpl: AlarmRepository {
             if let oldUri = byId[alarm.id]?.soundUri, oldUri != alarm.soundUri {
                 previousSoundURIs.append(oldUri)
             }
-            byId[alarm.id] = sanitize(alarm)
+            byId[alarm.id] = alarm.sanitized()
         }
         writeAllUnlocked(Array(byId.values))
         lock.unlock()
@@ -103,7 +103,7 @@ public final class AlarmRepositoryImpl: AlarmRepository {
         var seen = Set<Int>()
         return decoded.compactMap { item in
             guard seen.insert(item.id).inserted else { return nil }
-            return sanitize(item)
+            return item.sanitized()
         }
     }
 
@@ -116,35 +116,5 @@ public final class AlarmRepositoryImpl: AlarmRepository {
     private func deleteUnusedCustomSound(_ uriString: String) {
         let stillReferenced = getAllAlarms().contains { $0.soundUri == uriString }
         CustomSoundStorage.deleteIfUnused(uriString: uriString, stillReferenced: stillReferenced)
-    }
-
-    private func sanitize(_ alarm: AlarmItem) -> AlarmItem {
-        let safeSurah = alarm.wirdSurahNumber.map { min(max($0, 1), QuranStructure.totalSurahs) }
-        let maxAyahs = safeSurah.map { QuranStructure.getSurahByNumber($0).ayahCount }
-        let trimmedLabel = alarm.label.trimmingCharacters(in: .whitespacesAndNewlines)
-        let safeLabel = String((trimmedLabel.isEmpty ? "ورد القرآن الكريم" : trimmedLabel).prefix(AlarmItem.maxLabelLength))
-        let safeTargetPage = min(max(alarm.targetPage, 1), 604)
-        let safeStartPage = min(max(alarm.startPage, 1), 604)
-        return AlarmItem(
-            id: max(alarm.id, 0),
-            hour: min(max(alarm.hour, 0), 23),
-            minute: min(max(alarm.minute, 0), 59),
-            repeatDays: Set(alarm.repeatDays.filter { (1...7).contains($0) }),
-            isEnabled: alarm.isEnabled,
-            isVibrationEnabled: alarm.isVibrationEnabled,
-            label: safeLabel,
-            targetPage: safeTargetPage,
-            startPage: safeStartPage,
-            pageCount: min(max(alarm.pageCount, 1), 604),
-            volumeLevel: min(max(alarm.volumeLevel, 1), 100),
-            soundUri: alarm.soundUri,
-            explicitTriggerMillis: alarm.explicitTriggerMillis,
-            snoozeTriggerMillis: alarm.snoozeTriggerMillis,
-            isSequential: alarm.isSequential,
-            soundTitle: alarm.soundTitle,
-            wirdSurahNumber: safeSurah,
-            startAyah: maxAyahs.flatMap { maxA in alarm.startAyah.map { min(max($0, 1), maxA) } },
-            dailyAyahCount: maxAyahs.flatMap { maxA in alarm.dailyAyahCount.map { min(max($0, 1), maxA) } }
-        )
     }
 }

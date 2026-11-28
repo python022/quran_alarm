@@ -230,6 +230,9 @@ public final class AlarmAlertViewModel: ObservableObject {
 
     public func startReadingWird() {
         onSilenceAudio()
+        if uiState.alarmId >= 0 {
+            alarmScheduler.cancelFollowUps(alarmId: uiState.alarmId)
+        }
         uiState.stage = .mushafReading
         persistProgress()
     }
@@ -313,10 +316,8 @@ public final class AlarmAlertViewModel: ObservableObject {
 
             self.checkCompletion()
 
-            if let pm = self.pageManager {
-                Task.detached(priority: .utility) {
-                    await pm.preloadPages(centerPage: safePage, radius: 1)
-                }
+            if let pm = self.pageManager, !Task.isCancelled {
+                await pm.preloadPages(centerPage: safePage, radius: 1)
             }
         }
     }
@@ -360,7 +361,7 @@ public final class AlarmAlertViewModel: ObservableObject {
         snooze(minutes: 5, onSnooze: onExit)
     }
 
-    public func onLineClicked(_ lineNumber: Int, allowDirectJump: Bool = true) {
+    public func onLineClicked(_ lineNumber: Int, allowDirectJump: Bool = false) {
         guard !uiState.isLoading else { return }
         let target = uiState.currentLines.first(where: { $0.lineNumber == lineNumber })
         let minAllowed = uiState.firstReadableLineOnPage
@@ -376,6 +377,9 @@ public final class AlarmAlertViewModel: ObservableObject {
 
         if allowDirectJump || lineNumber <= uiState.activeLine || lineNumber == nextReadable {
             onSilenceAudio()
+            if uiState.stage != .mushafReading && uiState.alarmId >= 0 {
+                alarmScheduler.cancelFollowUps(alarmId: uiState.alarmId)
+            }
             visitedLineByPage[uiState.currentPage] = lineNumber
             uiState.activeLine = lineNumber
             uiState.stage = .mushafReading
@@ -391,6 +395,9 @@ public final class AlarmAlertViewModel: ObservableObject {
             .min(by: { $0.lineNumber < $1.lineNumber })
 
         onSilenceAudio()
+        if uiState.stage != .mushafReading && uiState.alarmId >= 0 {
+            alarmScheduler.cancelFollowUps(alarmId: uiState.alarmId)
+        }
         if let nextReadable {
             visitedLineByPage[uiState.currentPage] = nextReadable.lineNumber
             uiState.activeLine = nextReadable.lineNumber
@@ -517,7 +524,11 @@ public final class AlarmAlertViewModel: ObservableObject {
                 self.alarmRepository.saveAlarm(advancedAlarm)
                 if willRepeat {
                     self.alarmScheduler.schedule(advancedAlarm)
+                } else {
+                    self.alarmScheduler.cancel(alarmId: alarmId)
                 }
+            } else if alarmId >= 0 {
+                self.alarmScheduler.cancel(alarmId: alarmId)
             }
             onComplete()
         }

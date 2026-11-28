@@ -12,6 +12,21 @@ import kotlin.math.ceil
  */
 object AlarmUiFormatters {
 
+    /**
+     * Converts Eastern Arabic (`٠-٩`) and Extended Arabic-Indic (`۰-۹`) numerals to ASCII `0-9`.
+     */
+    fun normalizeDigitsToAscii(input: String): String {
+        val sb = StringBuilder(input.length)
+        for (ch in input) {
+            when (ch) {
+                in '\u0660'..'\u0669' -> sb.append(('0'.code + (ch.code - 0x0660)).toChar())
+                in '\u06F0'..'\u06F9' -> sb.append(('0'.code + (ch.code - 0x06F0)).toChar())
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
+
     fun getHour12(hour24: Int): Int {
         return when (hour24 % 24) {
             0 -> 12
