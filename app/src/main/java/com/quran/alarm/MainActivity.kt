@@ -15,6 +15,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
@@ -36,7 +37,10 @@ import com.quran.alarm.ui.components.AddEditAlarmScreen
 import com.quran.alarm.ui.components.AlarmListScreen
 import com.quran.alarm.ui.theme.QuranAlarmTheme
 import com.quran.alarm.ui.theme.QuranColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Main Activity hosting the Quran Alarm application.
@@ -141,85 +145,96 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        val persistedSession = runCatching {
-            AlarmSessionStore.fromContext(applicationContext).loadSession()
-        }.getOrNull()
-        if (persistedSession != null && persistedSession.active && persistedSession.alarmId >= 0) {
-            val backingAlarmExists = runCatching {
-                AlarmRepositoryImpl(applicationContext).getAlarmById(persistedSession.alarmId) != null
-            }.getOrDefault(true)
-            if (!backingAlarmExists) {
-                AlarmForegroundService.clearActiveSession(applicationContext)
-            } else {
-                AlarmForegroundService.activeSessionAlarmId = persistedSession.alarmId
-                if (persistedSession.stage == AlarmSessionStore.STAGE_MUSHAF_READING) {
-                    AlarmForegroundService.isReadingSessionActiveGlobally = true
-                    AlarmForegroundService.isAlarmRingingGlobally = false
+        lifecycleScope.launch {
+            val restored = withContext(Dispatchers.IO) {
+                val session = runCatching {
+                    AlarmSessionStore.fromContext(applicationContext).loadSession()
+                }.getOrNull()
+                if (session != null && session.active && session.alarmId >= 0) {
+                    val backingAlarmExists = runCatching {
+                        AlarmRepositoryImpl(applicationContext).getAlarmById(session.alarmId) != null
+                    }.getOrDefault(false)
+                    session to backingAlarmExists
                 } else {
-                    AlarmForegroundService.isAlarmRingingGlobally = true
-                    AlarmForegroundService.isReadingSessionActiveGlobally = false
+                    null
                 }
-                if (!AlarmForegroundService.isServiceRunning()) {
-                    runCatching {
-                        androidx.core.content.ContextCompat.startForegroundService(
-                            applicationContext,
-                            Intent(applicationContext, AlarmForegroundService::class.java).apply {
-                                action = AlarmForegroundService.ACTION_RESTORE_SESSION
-                            }
-                        )
-                    }
-                }
-                runCatching {
-                    startActivity(
-                        AlarmAlertIntentFactory.buildAlertIntent(
-                            context = this,
-                            alarmId = persistedSession.alarmId,
-                            label = persistedSession.label,
-                            targetPage = persistedSession.startPage,
-                            startPage = persistedSession.startPage,
-                            pageCount = persistedSession.pageCount,
-                            isSnoozeEnabled = true,
-                            isFreshTrigger = false,
-                            reorderToFront = true,
-                            wirdSurahNumber = persistedSession.wirdSurahNumber,
-                            startAyah = persistedSession.startAyah,
-                            dailyAyahCount = persistedSession.dailyAyahCount
-                        )
-                    )
-                }
-                return
             }
-        }
-
-        if (hasResumedOnce) {
-            viewModel.loadAlarms()
-        } else {
-            hasResumedOnce = true
-        }
-        viewModel.checkOverlayPermission(this)
-
-        val step = pendingGuidedStep
-        pendingGuidedStep = null
-        if (step != null) {
-            val status = OemDeviceHelper.getReadinessStatus(this)
-            when (step) {
-                GuidedPermissionStep.FULL_SCREEN_INTENT -> {
-                    if (status.isFullScreenIntentGranted) {
-                        if (!status.isOverlayGranted) {
-                            pendingGuidedStep = GuidedPermissionStep.OVERLAY
-                            OemDeviceHelper.openOverlaySettings(this)
-                        } else {
-                            Toast.makeText(this, "اكتمل إعداد أذونات المنبه الأساسية ✓", Toast.LENGTH_SHORT).show()
+            if (restored != null) {
+                val (persistedSession, backingAlarmExists) = restored
+                if (!backingAlarmExists) {
+                    AlarmForegroundService.clearActiveSession(applicationContext)
+                } else {
+                    AlarmForegroundService.activeSessionAlarmId = persistedSession.alarmId
+                    if (persistedSession.stage == AlarmSessionStore.STAGE_MUSHAF_READING) {
+                        AlarmForegroundService.isReadingSessionActiveGlobally = true
+                        AlarmForegroundService.isAlarmRingingGlobally = false
+                    } else {
+                        AlarmForegroundService.isAlarmRingingGlobally = true
+                        AlarmForegroundService.isReadingSessionActiveGlobally = false
+                    }
+                    if (!AlarmForegroundService.isServiceRunning()) {
+                        runCatching {
+                            ContextCompat.startForegroundService(
+                                applicationContext,
+                                Intent(applicationContext, AlarmForegroundService::class.java).apply {
+                                    action = AlarmForegroundService.ACTION_RESTORE_SESSION
+                                    putExtra(AlarmForegroundService.EXTRA_SUPPRESS_ACTIVITY_LAUNCH, true)
+                                }
+                            )
                         }
                     }
+                    runCatching {
+                        startActivity(
+                            AlarmAlertIntentFactory.buildAlertIntent(
+                                context = this@MainActivity,
+                                alarmId = persistedSession.alarmId,
+                                label = persistedSession.label,
+                                targetPage = persistedSession.startPage,
+                                startPage = persistedSession.startPage,
+                                pageCount = persistedSession.pageCount,
+                                isSnoozeEnabled = true,
+                                isFreshTrigger = false,
+                                reorderToFront = true,
+                                wirdSurahNumber = persistedSession.wirdSurahNumber,
+                                startAyah = persistedSession.startAyah,
+                                dailyAyahCount = persistedSession.dailyAyahCount
+                            )
+                        )
+                    }
+                    return@launch
                 }
-                GuidedPermissionStep.OVERLAY -> {
-                    if (status.isOverlayGranted) {
-                        if (!status.isFullScreenIntentGranted) {
-                            pendingGuidedStep = GuidedPermissionStep.FULL_SCREEN_INTENT
-                            OemDeviceHelper.openFullScreenIntentSettings(this)
-                        } else {
-                            Toast.makeText(this, "اكتمل إعداد أذونات المنبه الأساسية ✓", Toast.LENGTH_SHORT).show()
+            }
+
+            if (hasResumedOnce) {
+                viewModel.loadAlarms()
+            } else {
+                hasResumedOnce = true
+            }
+            viewModel.checkOverlayPermission(this@MainActivity)
+
+            val step = pendingGuidedStep
+            pendingGuidedStep = null
+            if (step != null) {
+                val status = OemDeviceHelper.getReadinessStatus(this@MainActivity)
+                when (step) {
+                    GuidedPermissionStep.FULL_SCREEN_INTENT -> {
+                        if (status.isFullScreenIntentGranted) {
+                            if (!status.isOverlayGranted) {
+                                pendingGuidedStep = GuidedPermissionStep.OVERLAY
+                                OemDeviceHelper.openOverlaySettings(this@MainActivity)
+                            } else {
+                                Toast.makeText(this@MainActivity, "اكتمل إعداد أذونات المنبه الأساسية ✓", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                    GuidedPermissionStep.OVERLAY -> {
+                        if (status.isOverlayGranted) {
+                            if (!status.isFullScreenIntentGranted) {
+                                pendingGuidedStep = GuidedPermissionStep.FULL_SCREEN_INTENT
+                                OemDeviceHelper.openFullScreenIntentSettings(this@MainActivity)
+                            } else {
+                                Toast.makeText(this@MainActivity, "اكتمل إعداد أذونات المنبه الأساسية ✓", Toast.LENGTH_SHORT).show()
+                            }
                         }
                     }
                 }

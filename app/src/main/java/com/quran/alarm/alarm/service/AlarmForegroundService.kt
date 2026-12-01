@@ -22,13 +22,17 @@ import com.quran.alarm.alarm.data.repository.AlarmRepositoryImpl
 import com.quran.alarm.alarm.data.scheduler.AlarmSchedulerImpl
 import com.quran.alarm.alarm.data.storage.AlarmSessionStore
 import com.quran.alarm.alarm.data.storage.PersistedAlarmSession
+import com.quran.alarm.alarm.domain.repository.AlarmRepository
+import com.quran.alarm.alarm.domain.scheduler.AlarmScheduler
 import com.quran.alarm.ui.AlarmAlertActivity
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Foreground service that plays the alarm sound, vibrates continuously, enforces target volume,
@@ -60,6 +64,7 @@ class AlarmForegroundService : Service() {
         const val EXTRA_WIRD_SURAH_NUMBER = AlarmAlertIntentFactory.EXTRA_WIRD_SURAH_NUMBER
         const val EXTRA_START_AYAH = AlarmAlertIntentFactory.EXTRA_START_AYAH
         const val EXTRA_DAILY_AYAH_COUNT = AlarmAlertIntentFactory.EXTRA_DAILY_AYAH_COUNT
+        const val EXTRA_SUPPRESS_ACTIVITY_LAUNCH = "com.quran.alarm.EXTRA_SUPPRESS_ACTIVITY_LAUNCH"
 
         const val NOTIFICATION_ID = 1001
         const val CHANNEL_ID = "quran_alarm_channel"
@@ -70,6 +75,7 @@ class AlarmForegroundService : Service() {
         private const val WAKE_LOCK_TIMEOUT_MS = 10 * 60 * 1000L
         private const val WAKE_LOCK_RENEW_INTERVAL_MS = 5 * 60 * 1000L
         private const val DEFERRED_SNOOZE_MS = 5 * 60_000L
+        internal const val MAX_AGGRESSIVE_RELAUNCH_ATTEMPTS = 8
 
         @Volatile
         var isAlarmRingingGlobally: Boolean = false
@@ -259,6 +265,9 @@ class AlarmForegroundService : Service() {
 
     private val serviceJob = SupervisorJob()
     private val serviceScope = CoroutineScope(Dispatchers.Main + serviceJob)
+    internal var repositoryProvider: (Context) -> AlarmRepository = { AlarmRepositoryImpl(it) }
+    internal var schedulerProvider: (Context) -> AlarmScheduler = { AlarmSchedulerImpl(it) }
+    internal var ioDispatcher: CoroutineDispatcher = Dispatchers.IO
     private var isAlarmRinging = false
     private var isSessionActive = false
     private var hasCalledStartForeground = false
@@ -282,7 +291,8 @@ class AlarmForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null || intent.action == ACTION_RESTORE_SESSION) {
-            return handleRestoreSession()
+            val suppressLaunch = intent?.getBooleanExtra(EXTRA_SUPPRESS_ACTIVITY_LAUNCH, false) == true
+            return handleRestoreSession(suppressActivityLaunch = suppressLaunch)
         }
 
         when (intent.action) {
@@ -307,25 +317,32 @@ class AlarmForegroundService : Service() {
                 return START_STICKY
             }
             ACTION_SILENCE_RINGING -> {
+                val parsedPayload = AlarmAlertIntentFactory.parsePayload(
+                    intent = intent,
+                    fallbackAlarmId = activeSessionAlarmId ?: AlarmAlertIntentFactory.INVALID_ALARM_ID
+                )
+                // Never allow a preview silence request (alarmId < 0) to silence an active real alarm!
+                if (parsedPayload.alarmId < 0) {
+                    val activeRealSession = isSessionLockActive() && (activeSessionAlarmId ?: -1) >= 0
+                    if (activeRealSession) {
+                        return START_STICKY
+                    }
+                    isAlarmRinging = false
+                    isAudioDeferredByCall = false
+                    pauseRingingOutputs()
+                    releaseWakeLock()
+                    isSessionActive = false
+                    ensureForegroundBeforeEarlyStop()
+                    stopAlarmAndSelf()
+                    return START_NOT_STICKY
+                }
+
                 isAlarmRingingGlobally = false
                 isForegroundRingingInstanceRunning = false
                 isAlarmRinging = false
                 isAudioDeferredByCall = false
                 pauseRingingOutputs()
                 releaseWakeLock()
-
-                val parsedPayload = AlarmAlertIntentFactory.parsePayload(
-                    intent = intent,
-                    fallbackAlarmId = activeSessionAlarmId ?: AlarmAlertIntentFactory.INVALID_ALARM_ID
-                )
-                if (parsedPayload.alarmId < 0) {
-                    if (!isSessionLockActive()) {
-                        isSessionActive = false
-                        ensureForegroundBeforeEarlyStop()
-                        stopAlarmAndSelf()
-                    }
-                    return START_NOT_STICKY
-                }
 
                 val resolved = enterSilentReadingSession(this, parsedPayload, notifyOngoing = false)
                 isSessionActive = true
@@ -355,7 +372,6 @@ class AlarmForegroundService : Service() {
                 watchdogJob?.cancel()
                 watchdogJob = null
                 pauseRingingOutputs()
-                getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
                 ensureForegroundBeforeEarlyStop()
                 stopAlarmAndSelf()
                 return START_NOT_STICKY
@@ -380,13 +396,15 @@ class AlarmForegroundService : Service() {
                     currentSessionId >= 0 &&
                     currentSessionId != alarmId
                 ) {
-                    // Preserve active alarm/reading session and defer the colliding alarm
-                    deferCollidingAlarm(alarmId)
+                    // Preserve active alarm/reading session and defer the colliding alarm.
+                    // If the service was freshly started, call startForeground now and defer stopSelf
+                    // until the IO save + scheduleSnooze finishes so onDestroy does not cancel it.
                     if (!hasCalledStartForeground) {
                         ensureForegroundBeforeEarlyStop()
-                        stopAlarmAndSelf()
+                        deferCollidingAlarm(alarmId, stopAfterDefer = true)
                         return START_NOT_STICKY
                     }
+                    deferCollidingAlarm(alarmId, stopAfterDefer = false)
                     return START_STICKY
                 }
                 if (isPreview && isSessionLockActive() && currentSessionId != null && currentSessionId >= 0) {
@@ -466,7 +484,7 @@ class AlarmForegroundService : Service() {
         return START_STICKY
     }
 
-    private fun handleRestoreSession(): Int {
+    private fun handleRestoreSession(suppressActivityLaunch: Boolean = false): Int {
         val restored = sessionStore.loadSession()
         if (restored != null && restored.alarmId >= 0) {
             val payload = AlarmAlertIntentFactory.fromPersistedSession(restored)
@@ -493,7 +511,9 @@ class AlarmForegroundService : Service() {
                     isAudioDeferredByCall = false
                     startRingingOutputs(restored.volumeLevel, restored.soundUri, restored.isVibrate)
                 }
-                launchAlarmActivity(payload)
+                if (!suppressActivityLaunch) {
+                    launchAlarmActivity(payload)
+                }
                 ensureWatchdogRunning(payload)
                 return START_STICKY
             } else {
@@ -513,7 +533,9 @@ class AlarmForegroundService : Service() {
                     silentOngoing = true
                 )
                 startForegroundCompat(readingNotification, isReading = true)
-                launchAlarmActivity(resolved)
+                if (!suppressActivityLaunch) {
+                    launchAlarmActivity(resolved)
+                }
                 ensureWatchdogRunning(resolved)
                 return START_STICKY
             }
@@ -547,23 +569,31 @@ class AlarmForegroundService : Service() {
         vibratorManager.stopVibration()
     }
 
-    private fun deferCollidingAlarm(alarmId: Int) {
-        serviceScope.launch(Dispatchers.IO) {
-            runCatching {
-                val repo = AlarmRepositoryImpl(this@AlarmForegroundService)
-                val scheduler = AlarmSchedulerImpl(this@AlarmForegroundService)
-                val alarm = repo.getAlarmById(alarmId) ?: return@runCatching
-                val snoozeTime = System.currentTimeMillis() + DEFERRED_SNOOZE_MS
-                val deferred = alarm.copy(isEnabled = true, snoozeTriggerMillis = snoozeTime)
-                repo.saveAlarm(deferred)
-                scheduler.scheduleSnooze(deferred, snoozeTime)
+    private fun deferCollidingAlarm(alarmId: Int, stopAfterDefer: Boolean) {
+        serviceScope.launch {
+            try {
+                withContext(ioDispatcher) {
+                    runCatching {
+                        val repo = repositoryProvider(this@AlarmForegroundService)
+                        val scheduler = schedulerProvider(this@AlarmForegroundService)
+                        val alarm = repo.getAlarmById(alarmId) ?: return@runCatching
+                        val snoozeTime = System.currentTimeMillis() + DEFERRED_SNOOZE_MS
+                        val deferred = alarm.copy(isEnabled = true, snoozeTriggerMillis = snoozeTime)
+                        repo.saveAlarm(deferred)
+                        scheduler.scheduleSnooze(deferred, snoozeTime)
+                    }
+                }
+            } finally {
+                if (stopAfterDefer && !isSessionActive && !isAlarmRinging) {
+                    stopAlarmAndSelf()
+                }
             }
         }
     }
 
     private fun startWatchdog(payload: AlarmAlertPayload): Job {
         return serviceScope.launch {
-            val backoffStepsMs = longArrayOf(800L, 1_500L, 2_500L, 5_500L)
+            val backoffStepsMs = longArrayOf(800L, 1_500L, 2_500L, 5_500L, 15_000L, 30_000L, 60_000L)
             var consecutiveInvisibleAttempts = 0
             var lastWakeLockRenewMs = System.currentTimeMillis()
             while (isSessionActive && isSessionLockActive()) {
@@ -610,7 +640,9 @@ class AlarmForegroundService : Service() {
                             getSystemService(NotificationManager::class.java)
                                 ?.notify(NOTIFICATION_ID, fullScreenNotification)
                         }
-                        launchAlarmActivity(currentPayload)
+                        if (consecutiveInvisibleAttempts < MAX_AGGRESSIVE_RELAUNCH_ATTEMPTS) {
+                            launchAlarmActivity(currentPayload)
+                        }
                         consecutiveInvisibleAttempts++
                     } else if (!callActive) {
                         consecutiveInvisibleAttempts = 0
@@ -718,6 +750,7 @@ class AlarmForegroundService : Service() {
     private fun stopAlarmAndSelf() {
         releaseWakeLock()
         stopForeground(STOP_FOREGROUND_REMOVE)
+        getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
         stopSelf()
     }
 

@@ -79,8 +79,9 @@ class AlarmReceiver : BroadcastReceiver() {
             return
         }
 
-        // If another real alarm or Mushaf reading session is already active, defer this colliding alarm by 5 minutes
-        // without overwriting AlarmSessionStore or interrupting the user's ongoing recitation!
+        // If another real alarm or Mushaf reading session is already active, verify its backing alarm
+        // still exists (preventing orphaned sessions from deferring all future alarms indefinitely),
+        // then defer this colliding alarm by 5 minutes without interrupting ongoing recitation.
         val existingSession = if (alarmId >= 0) {
             runCatching { AlarmSessionStore.fromContext(context).loadSession() }.getOrNull()
         } else {
@@ -93,13 +94,20 @@ class AlarmReceiver : BroadcastReceiver() {
             activeLockId >= 0 &&
             activeLockId != alarmId
         ) {
-            if (alarm != null) {
-                val deferredTime = System.currentTimeMillis() + 5 * 60_000L
-                val deferred = alarm.copy(isEnabled = true, snoozeTriggerMillis = deferredTime)
-                repository.saveAlarm(deferred)
-                scheduler.scheduleSnooze(deferred, deferredTime)
+            val activeLockAlarmExists = runCatching {
+                repository.getAlarmById(activeLockId) != null
+            }.getOrDefault(false)
+            if (!activeLockAlarmExists) {
+                AlarmForegroundService.clearActiveSession(context)
+            } else {
+                if (alarm != null) {
+                    val deferredTime = System.currentTimeMillis() + 5 * 60_000L
+                    val deferred = alarm.copy(isEnabled = true, snoozeTriggerMillis = deferredTime)
+                    repository.saveAlarm(deferred)
+                    scheduler.scheduleSnooze(deferred, deferredTime)
+                }
+                return
             }
-            return
         }
 
         val label = alarm?.label ?: payload.label

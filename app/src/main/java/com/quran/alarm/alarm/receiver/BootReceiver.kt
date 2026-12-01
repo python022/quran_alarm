@@ -68,22 +68,35 @@ open class BootReceiver : BroadcastReceiver() {
     var backgroundExecutor: Executor = SERIAL_EXECUTOR
     var elapsedRealtimeProvider: () -> Long = { SystemClock.elapsedRealtime() }
     var sdkIntProvider: () -> Int = { Build.VERSION.SDK_INT }
+    var sentFromUidProvider: () -> Int = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            runCatching { sentFromUid }.getOrDefault(Process.INVALID_UID)
+        } else {
+            Process.INVALID_UID
+        }
+    }
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
         if (action !in acceptedActions) return
 
-        // Non-protected vendor quickboot broadcasts:
-        // - On API 34+, strictly reject non-system senders via sentFromUid.
-        // - On API 26-33 (where sentFromUid is unavailable), only accept within 5 minutes of real boot.
+        // Non-protected vendor quickboot broadcasts (fail-closed):
+        // - On API 34+, reject any app UID (>= FIRST_APPLICATION_UID) immediately.
+        //   If sender UID is verified system (0 until FIRST_APPLICATION_UID), allow.
+        //   If sender UID is Process.INVALID_UID (-1, e.g. third-party sender without shareIdentity),
+        //   require the real boot-uptime window (<= 5 minutes) just like API 26-33.
         // - Always allow at most once per process.
         if (action in QUICKBOOT_ACTIONS) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                val senderUid = runCatching { sentFromUid }.getOrDefault(-1)
+            val verifiedSystemSender = if (sdkIntProvider() >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val senderUid = sentFromUidProvider()
                 if (senderUid >= Process.FIRST_APPLICATION_UID) {
                     return
                 }
-            } else if (elapsedRealtimeProvider() > MAX_QUICKBOOT_UPTIME_MS) {
+                senderUid in 0 until Process.FIRST_APPLICATION_UID
+            } else {
+                false
+            }
+            if (!verifiedSystemSender && elapsedRealtimeProvider() > MAX_QUICKBOOT_UPTIME_MS) {
                 return
             }
             if (!quickBootHandledThisProcess.compareAndSet(false, true)) {

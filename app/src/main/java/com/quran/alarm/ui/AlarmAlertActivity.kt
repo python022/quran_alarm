@@ -96,6 +96,32 @@ class AlarmAlertActivity : ComponentActivity() {
             )
         }
 
+        // If user returned directly from BootReceiver's ongoing MUSHAF_READING notification
+        // (without opening MainActivity), ensure the specialUse foreground service & Watchdog
+        // are running so BAL exemption and anti-bypass stay active on Android 10-15.
+        if (payload.alarmId >= 0 && !payload.isFreshTrigger && !AlarmForegroundService.isServiceRunning()) {
+            val persisted = runCatching {
+                AlarmSessionStore.fromContext(applicationContext).loadSession()
+            }.getOrNull()
+            if (persisted != null && persisted.active && persisted.alarmId == payload.alarmId &&
+                persisted.stage == AlarmSessionStore.STAGE_MUSHAF_READING
+            ) {
+                runCatching {
+                    val silenceIntent = AlarmAlertIntentFactory.buildSilenceServiceIntent(
+                        context = this,
+                        alarmId = persisted.alarmId,
+                        label = persisted.label,
+                        startPage = persisted.startPage,
+                        pageCount = persisted.pageCount,
+                        wirdSurahNumber = persisted.wirdSurahNumber,
+                        startAyah = persisted.startAyah,
+                        dailyAyahCount = persisted.dailyAyahCount
+                    )
+                    androidx.core.content.ContextCompat.startForegroundService(this, silenceIntent)
+                }
+            }
+        }
+
         setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 QuranAlarmTheme {
@@ -115,29 +141,13 @@ class AlarmAlertActivity : ComponentActivity() {
                                 viewModel.startReadingWird()
                                 val stateSnapshot = viewModel.uiState.value
                                 if (alarmId >= 0) {
-                                    AlarmForegroundService.enterSilentReadingSession(
-                                        context = this@AlarmAlertActivity,
-                                        payload = AlarmAlertPayload(
-                                            alarmId = alarmId,
-                                            label = alarmLabel,
-                                            targetPage = startPage,
-                                            startPage = startPage,
-                                            pageCount = pageCount,
-                                            volumeLevel = 100,
-                                            isVibrate = true,
-                                            soundUri = null,
-                                            isSnoozeTrigger = false,
-                                            isSnoozeEnabled = true,
-                                            isFreshTrigger = false,
-                                            wirdSurahNumber = stateSnapshot.wirdSurahNumber,
-                                            startAyah = stateSnapshot.startAyah,
-                                            dailyAyahCount = stateSnapshot.dailyAyahCount
-                                        ),
-                                        notifyOngoing = false
-                                    )
+                                    AlarmForegroundService.isAlarmRingingGlobally = false
+                                    AlarmForegroundService.isReadingSessionActiveGlobally = true
+                                    AlarmForegroundService.activeSessionAlarmId = alarmId
                                 }
-                                // Always deliver ACTION_SILENCE_RINGING unconditionally to eliminate race conditions
-                                // when AlarmAlertActivity starts before AlarmForegroundService finishes onStartCommand.
+                                // Always deliver ACTION_SILENCE_RINGING unconditionally so the service
+                                // persists the reading stage once (preserving real volumeLevel/soundUri)
+                                // and transitions cleanly to specialUse FGS + Watchdog.
                                 runCatching {
                                     val silenceIntent = AlarmAlertIntentFactory.buildSilenceServiceIntent(
                                         context = this@AlarmAlertActivity,
