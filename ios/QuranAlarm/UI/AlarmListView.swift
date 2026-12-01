@@ -27,19 +27,33 @@ public struct AlarmListView: View {
                 ScrollView {
                     VStack(spacing: 12) {
                         if hasEnabledAlarm && needsAttention {
-                            permissionsGuidanceBanner
+                            permissionsGuidanceBanner(readiness: readiness)
+                        }
+
+                        if let budgetWarning = state.scheduleBudgetWarning {
+                            Text("⚠ \(budgetWarning)")
+                                .font(QuranTypography.cairo(12, weight: .semibold))
+                                .foregroundColor(QuranColors.warningOrange)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(12)
+                                .background(QuranColors.warningOrangeBg)
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .stroke(QuranColors.warningOrange.opacity(0.6), lineWidth: 1)
+                                )
                         }
 
                         if let khatma = state.khatmaProgress {
                             WirdProgressCardView(
-                                title: "📖 مسيرة ختمة القرآن الكريم",
+                                title: " مسيرة ختمة القرآن الكريم",
                                 badgeText: "\(Int(khatma.progressPercentage))% (صفحة \(khatma.currentStartPage) من 604)",
                                 progress: min(max(Double(khatma.progressPercentage) / 100.0, 0), 1),
                                 summary: khatma.forecastSummary
                             )
                         } else if let surahWird = state.surahWirdProgress {
                             WirdProgressCardView(
-                                title: "📖 مسيرة الورد في سورة \(surahWird.surahName)",
+                                title: " مسيرة الورد في سورة \(surahWird.surahName)",
                                 badgeText: "\(Int(surahWird.progressPercentage))% (آية \(surahWird.currentStartAyah) من \(surahWird.totalAyahs))",
                                 progress: min(max(Double(surahWird.progressPercentage) / 100.0, 0), 1),
                                 summary: surahWird.forecastSummary
@@ -179,16 +193,25 @@ public struct AlarmListView: View {
         .background(QuranColors.bgElevated)
     }
 
-    private var permissionsGuidanceBanner: some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private func permissionsGuidanceBanner(readiness: IOSDeviceReadinessStatus?) -> some View {
+        let isOnlyVolumeLow = (readiness?.isNotificationsAuthorized == true)
+            && (readiness?.isSoundEnabled == true)
+            && (readiness?.isTimeSensitiveEnabled == true || readiness?.isTimeSensitiveSupported == false)
+            && (readiness?.isOutputVolumeLow == true)
+
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text("💡")
                     .font(.system(size: 16))
-                Text("مطلوب مراجعة إعدادات تنبيهات الآيفون")
+                Text(isOnlyVolumeLow ? "تنبيه: مستوى صوت الآيفون منخفض" : "مطلوب مراجعة إعدادات تنبيهات الآيفون")
                     .font(QuranTypography.cairo(15, weight: .semibold))
                     .foregroundColor(QuranColors.textPrimary)
             }
-            Text("لضمان وصول إشعار المنبه بالصوت في موعده حتى مع تفعيل نمط التركيز، يرجى تفعيل الإشعارات والأصوات والإشعارات الحساسة للوقت.")
+            Text(
+                isOnlyVolumeLow
+                    ? "مستوى صوت الجهاز منخفض حالياً. ارفع صوت الوسائط و«الرنين والتنبيهات» وألغِ مفتاح الصامت الجانبي لضمان سماع المنبه بوضوح."
+                    : "لضمان وصول إشعار المنبه بالصوت في موعده حتى مع تفعيل نمط التركيز، يرجى تفعيل الإشعارات والأصوات والإشعارات الحساسة للوقت وإلغاء الوضع الصامت الجانبي."
+            )
                 .font(QuranTypography.cairo(12, weight: .regular))
                 .foregroundColor(QuranColors.textSecondary)
                 .lineSpacing(3)

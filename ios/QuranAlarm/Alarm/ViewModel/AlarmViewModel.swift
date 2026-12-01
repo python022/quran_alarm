@@ -10,6 +10,7 @@ public struct AlarmUiState: Equatable {
     public var editingAlarm: AlarmItem? = nil
     public var isAddEditDialogOpen: Bool = false
     public var deviceReadinessStatus: IOSDeviceReadinessStatus? = nil
+    public var scheduleBudgetWarning: String? = nil
     public var userMessage: String? = nil
     public var userMessageEventId: UInt64 = 0
 }
@@ -122,7 +123,7 @@ public final class AlarmViewModel: ObservableObject {
     }
 
     public func updateCountdown() {
-        uiState.nextAlarmCountdown = computeNextAlarmCountdown(uiState.alarms)
+        uiState.nextAlarmCountdown = AlarmUiFormatters.computeNextAlarmCountdown(alarms: uiState.alarms)
     }
 
     public func clearUserMessage() {
@@ -137,7 +138,7 @@ public final class AlarmViewModel: ObservableObject {
     private func updateAlarmsState(_ alarms: [AlarmItem]) {
         var seen = Set<Int>()
         let uniqueAlarms = alarms.filter { seen.insert($0.id).inserted }
-        let countdown = computeNextAlarmCountdown(uniqueAlarms)
+        let countdown = AlarmUiFormatters.computeNextAlarmCountdown(alarms: uniqueAlarms)
 
         let enabledSequentialPageAlarms = uniqueAlarms.filter { $0.isEnabled && $0.isSequential && !$0.isAyahMode }
         let forecast: KhatmaForecast?
@@ -170,37 +171,19 @@ public final class AlarmViewModel: ObservableObject {
             surahForecast = nil
         }
 
+        let report = scheduler.lastBudgetReport
+        let budgetWarning: String?
+        if report.hasUnscheduledAlarms {
+            budgetWarning = "تجاوز عدد المنبهات النشطة الحد الأقصى لإشعارات نظام iOS (\(report.maxBudget) إشعاراً)؛ يرجى تقليل المنبهات المفعلة لضمان جدولة كل المواعيد."
+        } else {
+            budgetWarning = nil
+        }
+
         uiState.alarms = uniqueAlarms
         uiState.isLoading = false
         uiState.khatmaProgress = forecast
         uiState.surahWirdProgress = surahForecast
         uiState.nextAlarmCountdown = countdown
-    }
-
-    private func computeNextAlarmCountdown(_ alarms: [AlarmItem]) -> String {
-        let now = AlarmItem.currentMillis()
-        let nextEntry = alarms
-            .filter(\.isEnabled)
-            .map { ($0, $0.getEffectiveNextTriggerMillis(fromMillis: now)) }
-            .min { $0.1 < $1.1 }
-
-        guard let (alarm, nextTrigger) = nextEntry else {
-            return "لا توجد منبهات نشطة"
-        }
-
-        let targetDayName: String?
-        if (1...6).contains(alarm.repeatDays.count) {
-            let cal = AlarmItem.gregorianCalendar()
-            let date = Date(timeIntervalSince1970: Double(nextTrigger) / 1000.0)
-            targetDayName = AlarmUiFormatters.getDayName(cal.component(.weekday, from: date))
-        } else {
-            targetDayName = nil
-        }
-
-        return AlarmUiFormatters.formatNextAlarmCountdown(
-            triggerMillis: nextTrigger,
-            fromMillis: now,
-            targetDayName: targetDayName
-        )
+        uiState.scheduleBudgetWarning = budgetWarning
     }
 }

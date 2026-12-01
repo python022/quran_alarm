@@ -38,7 +38,7 @@ public struct PreviewAlarmConfiguration: Equatable {
 }
 
 /// Coordinates foreground/notification alarm delivery, active session restoration,
-/// time/timezone rescheduling, screen wake lock, and audio silencing across the app lifecycle.
+/// time/timezone rescheduling, home-gesture escape reminders, screen wake lock, and audio silencing.
 @MainActor
 public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
     public static let previewAlarmId = -999
@@ -53,6 +53,7 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
     private let lineBoundsRepository: LineBoundsRepository
     private let audioManager: SmartAlarmAudioManager
     private let isUITestMode: Bool
+    private let disableAudioOutput: Bool
     private weak var alarmViewModel: AlarmViewModel?
     private var foregroundCheckTimer: Timer?
     private var notificationObservers: [NSObjectProtocol] = []
@@ -66,6 +67,7 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
         lineBoundsRepository: LineBoundsRepository = AyahInfoLineBoundsRepositoryImpl(),
         audioManager: SmartAlarmAudioManager = SmartAlarmAudioManager(),
         isUITestMode: Bool = ProcessInfo.processInfo.arguments.contains("-UITestMode"),
+        disableAudioOutput: Bool = ProcessInfo.processInfo.arguments.contains("-UITestSkipSystemPrompts"),
         registerSystemHooks: Bool = true
     ) {
         self.repository = repository
@@ -75,6 +77,7 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
         self.lineBoundsRepository = lineBoundsRepository
         self.audioManager = audioManager
         self.isUITestMode = isUITestMode
+        self.disableAudioOutput = isUITestMode || disableAudioOutput
         super.init()
 
         if !isUITestMode && registerSystemHooks {
@@ -102,9 +105,10 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
         guard !isPresentingAlert, let session = sessionStore.loadSession(), session.active else {
             return
         }
+        scheduler.cancelSessionEscapeReminders(alarmId: session.alarmId)
         let vm = buildAlertViewModel()
         let stageOverride: AlarmAlertStage = session.stage == AlarmSessionStore.stageRinging ? .ringing : .mushafReading
-        if stageOverride == .ringing && !isUITestMode {
+        if stageOverride == .ringing && !disableAudioOutput {
             audioManager.startAlarm(
                 soundUriString: session.soundUri,
                 volumeLevel: session.volumeLevel,
@@ -130,7 +134,7 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
 
     public func presentPreview(config: PreviewAlarmConfiguration) {
         let vm = buildAlertViewModel()
-        if !isUITestMode {
+        if !disableAudioOutput {
             audioManager.startAlarm(
                 soundUriString: config.soundUri,
                 volumeLevel: config.volumeLevel,
@@ -170,6 +174,15 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
         initialStage: AlarmAlertStage = .ringing,
         playAudio: Bool = true
     ) {
+        if alarm.id >= 0 {
+            scheduler.cancelSessionEscapeReminders(alarmId: alarm.id)
+            let minuteBucket = AlarmItem.currentMillis() / 60_000
+            insertTriggeredAlarmKey("alarm_\(alarm.id)_\(minuteBucket)")
+            if let snooze = alarm.snoozeTriggerMillis {
+                insertTriggeredAlarmKey("snooze_\(alarm.id)_\(snooze / 60_000)")
+            }
+        }
+
         sessionStore.saveSession(
             PersistedAlarmSession(
                 active: true,
@@ -189,7 +202,7 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
 
         if initialStage == .mushafReading && alarm.id >= 0 {
             scheduler.cancelFollowUps(alarmId: alarm.id)
-        } else if playAudio && initialStage == .ringing && !isUITestMode {
+        } else if playAudio && initialStage == .ringing && !disableAudioOutput {
             audioManager.startAlarm(
                 soundUriString: alarm.soundUri,
                 volumeLevel: alarm.volumeLevel,
@@ -214,6 +227,10 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
     }
 
     public func finishSession() {
+        let finishedAlarmId = activeAlertViewModel?.uiState.alarmId ?? sessionStore.loadSession()?.alarmId
+        if let finishedAlarmId, finishedAlarmId >= 0 {
+            scheduler.cancelSessionEscapeReminders(alarmId: finishedAlarmId)
+        }
         activeAlertViewModel?.cancelPendingTasks()
         audioManager.stopAlarm()
         sessionStore.clearSession()
@@ -224,13 +241,64 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
     }
 
     public func handleAppDidEnterBackground() {
-        if isPresentingAlert, let active = activeAlertViewModel?.uiState, active.alarmId < 0 {
+        guard isPresentingAlert, let active = activeAlertViewModel?.uiState else { return }
+        if active.alarmId < 0 {
             finishSession()
+            return
         }
+
+        // Real alarm or unfinished Mushaf reading: stop foreground audio cleanly, preserve session in store,
+        // and schedule compensatory Time-Sensitive lock-screen reminders so swiping Home cannot silently bypass the Wird.
+        audioManager.stopAlarm()
+        let storedSession = sessionStore.loadSession()
+        let baseAlarm = repository.getAlarmById(active.alarmId) ?? AlarmItem(
+            id: active.alarmId,
+            hour: 5,
+            minute: 0,
+            isVibrationEnabled: storedSession?.isVibrate ?? true,
+            label: active.alarmLabel,
+            targetPage: active.startPage,
+            startPage: active.startPage,
+            pageCount: active.pageCount,
+            volumeLevel: storedSession?.volumeLevel ?? 100,
+            soundUri: storedSession?.soundUri,
+            wirdSurahNumber: active.wirdSurahNumber,
+            startAyah: active.startAyah,
+            dailyAyahCount: active.dailyAyahCount
+        )
+        scheduler.scheduleSessionEscapeReminders(baseAlarm)
     }
 
-    public func handleAppDidBecomeActive() {
-        rescheduleAllActiveAlarmsOnTimeChange()
+    public func handleAppDidBecomeActive(nowDate: Date = Date()) {
+        restoreActiveSessionIfNeeded()
+
+        if isPresentingAlert, let active = activeAlertViewModel?.uiState {
+            if active.alarmId >= 0 {
+                scheduler.cancelSessionEscapeReminders(alarmId: active.alarmId)
+            }
+            if active.stage == .ringing, active.alarmId >= 0, !disableAudioOutput, audioManager.playbackState != .blaring {
+                let stored = sessionStore.loadSession()
+                let repoAlarm = repository.getAlarmById(active.alarmId)
+                audioManager.startAlarm(
+                    soundUriString: stored?.soundUri ?? repoAlarm?.soundUri,
+                    volumeLevel: stored?.volumeLevel ?? repoAlarm?.volumeLevel ?? 100,
+                    isVibrationEnabled: stored?.isVibrate ?? repoAlarm?.isVibrationEnabled ?? true
+                )
+            }
+            // Never reschedule/disable alarms while an active ringing or reading session is on screen!
+            return
+        }
+
+        // Catch any alarm that triggered within the 95s notification window (e.g. user tapped app icon at +8s)
+        // BEFORE expiring one-shot or snooze triggers!
+        checkForegroundDueAlarms(
+            nowDate: nowDate,
+            catchUpWindowMillis: IOSAlarmSchedulerImpl.postTriggerWindowMillis
+        )
+        guard !isPresentingAlert else { return }
+
+        let nowMillis = Int64((nowDate.timeIntervalSince1970 * 1000.0).rounded())
+        rescheduleAllActiveAlarmsOnTimeChange(nowMillis: nowMillis)
     }
 
     public func markAlarmSavedInCurrentMinute(_ alarm: AlarmItem, nowDate: Date = Date()) {
@@ -244,11 +312,36 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
 
     public func rescheduleAllActiveAlarmsOnTimeChange(nowMillis: Int64 = AlarmItem.currentMillis()) {
         guard !isUITestMode else { return }
+
+        let protectedAlarmId: Int? = {
+            if isPresentingAlert, let activeId = activeAlertViewModel?.uiState.alarmId, activeId >= 0 {
+                return activeId
+            }
+            if let persisted = sessionStore.loadSession(), persisted.active, persisted.alarmId >= 0 {
+                return persisted.alarmId
+            }
+            return nil
+        }()
+
         let activeAlarms = repository.getActiveAlarms()
         var alarmsToPersist: [AlarmItem] = []
         var alarmsToSchedule: [AlarmItem] = []
 
         for alarm in activeAlarms {
+            // Never disable or strip follow-ups from an alarm with an active session or inside its 95s ringing grace window
+            let isProtectedBySession = (alarm.id == protectedAlarmId)
+            let isInSnoozeGraceWindow = alarm.snoozeTriggerMillis.map {
+                nowMillis >= $0 && (nowMillis - $0) < IOSAlarmSchedulerImpl.postTriggerWindowMillis
+            } ?? false
+            let isInOneShotGraceWindow = alarm.explicitTriggerMillis.map {
+                alarm.repeatDays.isEmpty && nowMillis >= $0 && (nowMillis - $0) < IOSAlarmSchedulerImpl.postTriggerWindowMillis
+            } ?? false
+
+            if isProtectedBySession || isInSnoozeGraceWindow || isInOneShotGraceWindow {
+                alarmsToSchedule.append(alarm)
+                continue
+            }
+
             let pendingSnooze = alarm.snoozeTriggerMillis.flatMap { $0 > nowMillis ? $0 : nil }
             let hadExpiredSnooze = alarm.snoozeTriggerMillis != nil && pendingSnooze == nil
             let normalized = hadExpiredSnooze ? alarm.copyWith(snoozeTriggerMillis: .some(nil)) : alarm
@@ -332,7 +425,8 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.rescheduleAllActiveAlarmsOnTimeChange()
+                guard let self, !self.isPresentingAlert else { return }
+                self.rescheduleAllActiveAlarmsOnTimeChange()
             }
         }
         let tzObserver = NotificationCenter.default.addObserver(
@@ -341,7 +435,8 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.rescheduleAllActiveAlarmsOnTimeChange()
+                guard let self, !self.isPresentingAlert else { return }
+                self.rescheduleAllActiveAlarmsOnTimeChange()
             }
         }
         notificationObservers.append(contentsOf: [sigObserver, tzObserver])
@@ -358,12 +453,18 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
         foregroundCheckTimer = timer
     }
 
-    internal func checkForegroundDueAlarms(nowDate: Date = Date()) {
+    internal func checkForegroundDueAlarms(
+        nowDate: Date = Date(),
+        catchUpWindowMillis: Int64 = 5_000
+    ) {
         guard !isPresentingAlert else { return }
         let nowMillis = Int64((nowDate.timeIntervalSince1970 * 1000.0).rounded())
         let cal = AlarmItem.gregorianCalendar()
         let nowComps = cal.dateComponents([.year, .month, .day, .hour, .minute, .weekday, .second], from: nowDate)
-        guard let curHour = nowComps.hour,
+        guard let curYear = nowComps.year,
+              let curMonth = nowComps.month,
+              let curDay = nowComps.day,
+              let curHour = nowComps.hour,
               let curMinute = nowComps.minute,
               let curWeekday = nowComps.weekday else {
             return
@@ -371,7 +472,9 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
         let curSecond = nowComps.second ?? 0
 
         for alarm in repository.getActiveAlarms() {
-            if let snooze = alarm.snoozeTriggerMillis, nowMillis >= snooze, (nowMillis - snooze) <= 5_000 {
+            if let snooze = alarm.snoozeTriggerMillis,
+               nowMillis >= snooze,
+               (nowMillis - snooze) <= catchUpWindowMillis {
                 let key = "snooze_\(alarm.id)_\(snooze / 60_000)"
                 if !triggeredAlarmKeys.contains(key) {
                     insertTriggeredAlarmKey(key)
@@ -380,25 +483,47 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
                 }
             }
 
-            guard curSecond <= 5 else { continue }
-
             if alarm.repeatDays.isEmpty {
                 if let explicit = alarm.explicitTriggerMillis {
-                    guard nowMillis >= explicit, (nowMillis - explicit) <= 5_000 else { continue }
+                    guard nowMillis >= explicit, (nowMillis - explicit) <= catchUpWindowMillis else { continue }
+                    let minuteBucket = explicit / 60_000
+                    let key = "alarm_\(alarm.id)_\(minuteBucket)"
+                    if !triggeredAlarmKeys.contains(key) {
+                        insertTriggeredAlarmKey(key)
+                        presentAlarmSession(alarm: alarm, initialStage: .ringing, playAudio: true)
+                        return
+                    }
                 } else {
-                    guard alarm.hour == curHour && alarm.minute == curMinute else { continue }
+                    guard curSecond <= 5, alarm.hour == curHour, alarm.minute == curMinute else { continue }
+                    let minuteBucket = Int64(nowDate.timeIntervalSince1970) / 60
+                    let key = "alarm_\(alarm.id)_\(minuteBucket)"
+                    if !triggeredAlarmKeys.contains(key) {
+                        insertTriggeredAlarmKey(key)
+                        presentAlarmSession(alarm: alarm, initialStage: .ringing, playAudio: true)
+                        return
+                    }
                 }
-                let minuteBucket = Int64(nowDate.timeIntervalSince1970) / 60
-                let key = "alarm_\(alarm.id)_\(minuteBucket)"
-                if !triggeredAlarmKeys.contains(key) {
-                    insertTriggeredAlarmKey(key)
-                    presentAlarmSession(alarm: alarm, initialStage: .ringing, playAudio: true)
-                    return
+            } else {
+                // Skip if explicitly scheduled for a future occurrence (e.g. already advanced today)
+                if let explicit = alarm.explicitTriggerMillis, explicit > nowMillis {
+                    continue
                 }
-            } else if alarm.repeatDays.contains(curWeekday),
-                      alarm.hour == curHour,
-                      alarm.minute == curMinute {
-                let minuteBucket = Int64(nowDate.timeIntervalSince1970) / 60
+                guard alarm.repeatDays.contains(curWeekday) else { continue }
+
+                var todayComps = DateComponents()
+                todayComps.year = curYear
+                todayComps.month = curMonth
+                todayComps.day = curDay
+                todayComps.hour = alarm.hour
+                todayComps.minute = alarm.minute
+                todayComps.second = 0
+                guard let scheduledToday = cal.date(from: todayComps) else { continue }
+                let scheduledMillis = Int64((scheduledToday.timeIntervalSince1970 * 1000.0).rounded())
+                guard nowMillis >= scheduledMillis, (nowMillis - scheduledMillis) <= catchUpWindowMillis else {
+                    continue
+                }
+
+                let minuteBucket = scheduledMillis / 60_000
                 let key = "alarm_\(alarm.id)_\(minuteBucket)"
                 if !triggeredAlarmKeys.contains(key) {
                     insertTriggeredAlarmKey(key)
@@ -478,6 +603,12 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
     }
 
     internal func handleNotificationResponse(actionIdentifier: String, userInfo: [AnyHashable: Any]) {
+        // Swiping/clearing a notification in Notification Center or Lock Screen must NEVER trigger ringing
+        // or plant a dormant RINGING session in UserDefaults!
+        if actionIdentifier == UNNotificationDismissActionIdentifier {
+            return
+        }
+
         guard let alarm = resolveAlarm(from: userInfo) else { return }
 
         if actionIdentifier == IOSAlarmSchedulerImpl.actionSnoozeIdentifier {
@@ -485,10 +616,23 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
             let snoozeItem = alarm.copyWith(isEnabled: true, snoozeTriggerMillis: .some(snoozeTime))
             repository.saveAlarm(snoozeItem)
             scheduler.scheduleSnooze(snoozeItem, triggerMillis: snoozeTime)
-            alarmViewModel?.loadAlarms()
+
+            let matchesActiveAlert = isPresentingAlert && (activeAlertViewModel?.uiState.alarmId == alarm.id)
+            let matchesPersistedSession = sessionStore.loadSession()?.alarmId == alarm.id
+            if matchesActiveAlert || matchesPersistedSession {
+                finishSession()
+            } else {
+                alarmViewModel?.loadAlarms()
+            }
         } else if actionIdentifier == IOSAlarmSchedulerImpl.actionStartWirdIdentifier {
             presentAlarmSession(alarm: alarm, initialStage: .mushafReading, playAudio: false)
-        } else {
+        } else if actionIdentifier == UNNotificationDefaultActionIdentifier {
+            if isPresentingAlert,
+               let active = activeAlertViewModel?.uiState,
+               active.alarmId == alarm.id,
+               active.stage == .mushafReading {
+                return
+            }
             presentAlarmSession(alarm: alarm, initialStage: .ringing, playAudio: true)
         }
     }

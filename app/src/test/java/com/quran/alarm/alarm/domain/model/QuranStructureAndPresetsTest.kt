@@ -88,6 +88,21 @@ class QuranStructureAndPresetsTest {
         assertTrue(search("الاخلاص").contains("الإخلاص"))
         assertTrue(search("ال عمران").contains("آل عمران"))
         assertTrue(search("التوبه").contains("التوبة"))
+
+        val kahfMatches = surahs.filter {
+            com.quran.alarm.ui.components.matchesSurahSearchQuery(it, "سورة الكهف")
+        }.map { it.nameArabic }
+        assertTrue("Searching with 'سورة الكهف' must match الكهف", kahfMatches.contains("الكهف"))
+
+        val baqarahMatches = surahs.filter {
+            com.quran.alarm.ui.components.matchesSurahSearchQuery(it, "سوره البقره")
+        }.map { it.nameArabic }
+        assertTrue("Searching with 'سوره البقره' must match البقرة", baqarahMatches.contains("البقرة"))
+
+        val kahfWithoutAl = surahs.filter {
+            com.quran.alarm.ui.components.matchesSurahSearchQuery(it, "سورة كهف")
+        }.map { it.nameArabic }
+        assertTrue("Searching with 'سورة كهف' must match الكهف", kahfWithoutAl.contains("الكهف"))
     }
 
     @Test

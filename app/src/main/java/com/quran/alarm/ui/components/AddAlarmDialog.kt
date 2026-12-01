@@ -1,7 +1,6 @@
 package com.quran.alarm.ui.components
 
 import android.app.Activity
-import android.content.Intent
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
@@ -200,9 +199,6 @@ fun AddEditAlarmScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
             screenScope.launch {
                 val imported = withContext(Dispatchers.IO) {
                     CustomSoundStorage.importAudioFromUri(context, uri)
@@ -273,7 +269,6 @@ fun AddEditAlarmScreen(
 
     val calculatedPageCount = holder.calculatedPageCount
     val effectiveEndPage = holder.effectiveEndPage
-    val forecast = QuranStructure.calculateKhatmaForecast(holder.startPage, calculatedPageCount)
 
     fun persistAndSave() {
         if (isSaving) return
@@ -516,23 +511,11 @@ fun AddEditAlarmScreen(
                 onAmPmToggle = { holder.isAm = it }
             )
 
-            val (nextTriggerMillis, targetDayName) = remember(holder.hour12, holder.minute, holder.isAm, holder.repeatDays) {
-                val current24 = AlarmUiFormatters.toHour24(holder.hour12, holder.isAm)
-                val previewAlarm = AlarmItem(id = 0, hour = current24, minute = holder.minute, repeatDays = holder.repeatDays)
-                val trigger = previewAlarm.getNextTriggerMillis()
-                val dayName = if (holder.repeatDays.isNotEmpty() && holder.repeatDays.size < 7) {
-                    val targetCal = Calendar.getInstance().apply { timeInMillis = trigger }
-                    AlarmUiFormatters.getDayName(targetCal.get(Calendar.DAY_OF_WEEK))
-                } else {
-                    null
-                }
-                trigger to dayName
+            val countdownText = remember(holder.hour12, holder.minute, holder.isAm, holder.repeatDays) {
+                holder.computeDraftCountdownText()
             }
             Text(
-                text = "⏰ " + AlarmUiFormatters.formatNextAlarmCountdown(
-                    triggerMillis = nextTriggerMillis,
-                    targetDayName = targetDayName
-                ),
+                text = countdownText,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 color = QuranColors.ActivePillText,
@@ -556,7 +539,6 @@ fun AddEditAlarmScreen(
                 isAyahModeActive = holder.isAyahModeActive,
                 isSequential = holder.isSequential,
                 calculatedPageCount = calculatedPageCount,
-                forecast = forecast,
                 onSelectMode = holder::syncPagesToMode,
                 onStartSurahSelected = holder::selectStartSurah,
                 onEndSurahSelected = holder::selectEndSurah,
@@ -715,27 +697,11 @@ fun AddEditAlarmScreen(
     }
 
     if (showSaveConfirmDialog) {
-        val isVeryLarge = calculatedPageCount > 20
-        val isModeratelyLarge = calculatedPageCount in 11..20
-        val rangeText = if (holder.isAyahModeActive) {
-            val surah = QuranStructure.getSurahByNumber(holder.selectedStartSurah)
-            val safeStart = holder.startAyahInput.coerceIn(1, surah.ayahCount)
-            val safeDaily = holder.dailyAyahCountInput.coerceIn(1, surah.ayahCount)
-            val safeEnd = QuranStructure.computeEndAyah(holder.selectedStartSurah, safeStart, safeDaily) ?: safeStart
-            "سورة ${surah.nameArabic} • من آية $safeStart إلى آية $safeEnd (${AlarmUiFormatters.formatAyahsCount(safeDaily)})"
-        } else {
-            AlarmUiFormatters.formatPageRangeSummary(holder.startPage, effectiveEndPage)
-        }
-        val estimatedTime = if (holder.isAyahModeActive) {
-            val surah = QuranStructure.getSurahByNumber(holder.selectedStartSurah)
-            AlarmUiFormatters.formatEstimatedReadingTime(
-                pageCount = calculatedPageCount,
-                ayahCount = holder.dailyAyahCountInput.coerceIn(1, surah.ayahCount),
-                surahTotalAyahs = surah.ayahCount
-            )
-        } else {
-            AlarmUiFormatters.formatEstimatedReadingTime(calculatedPageCount)
-        }
+        val summary = holder.wirdSelectionSummary
+        val isVeryLarge = summary.isVeryLarge
+        val isModeratelyLarge = summary.isModeratelyLarge
+        val rangeText = summary.rangeText
+        val estimatedTime = summary.estimatedTime
 
         AlertDialog(
             onDismissRequest = { showSaveConfirmDialog = false },

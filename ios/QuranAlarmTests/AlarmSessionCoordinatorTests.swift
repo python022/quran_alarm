@@ -7,6 +7,8 @@ private final class CoordinatorSpyScheduler: AlarmScheduler {
     var cancelledFollowUps: [Int] = []
     var rescheduledAlarms: [[AlarmItem]] = []
     var snoozedCalls: [(Int, Int64)] = []
+    var escapeScheduledIds: [Int] = []
+    var escapeCancelledIds: [Int] = []
 
     func schedule(_ alarm: AlarmItem) {}
     func scheduleSnooze(_ alarm: AlarmItem, triggerMillis: Int64) {
@@ -15,6 +17,8 @@ private final class CoordinatorSpyScheduler: AlarmScheduler {
     func cancel(alarmId: Int) { cancelledIds.append(alarmId) }
     func cancelFollowUps(alarmId: Int) { cancelledFollowUps.append(alarmId) }
     func rescheduleAll(_ alarms: [AlarmItem]) { rescheduledAlarms.append(alarms) }
+    func scheduleSessionEscapeReminders(_ alarm: AlarmItem) { escapeScheduledIds.append(alarm.id) }
+    func cancelSessionEscapeReminders(alarmId: Int) { escapeCancelledIds.append(alarmId) }
 }
 
 @MainActor
@@ -41,6 +45,7 @@ final class AlarmSessionCoordinatorTests: XCTestCase {
             lineBoundsRepository: AyahInfoLineBoundsRepositoryImpl(database: AyahInfoDatabase(bundle: .main)),
             audioManager: SmartAlarmAudioManager(),
             isUITestMode: false,
+            disableAudioOutput: true,
             registerSystemHooks: false
         )
     }
@@ -49,6 +54,69 @@ final class AlarmSessionCoordinatorTests: XCTestCase {
         coordinator.finishSession()
         defaults.removePersistentDomain(forName: suiteName)
         super.tearDown()
+    }
+
+    func testNotificationDismissSwipeDoesNotRingOrPlantDormantSessionAndBannerSnoozeFinishesSession() {
+        let alarm = AlarmItem(id: 301, hour: 5, minute: 0, repeatDays: Set(1...7), isEnabled: true)
+        repo.saveAlarm(alarm)
+
+        // Swiping/clearing notification in Notification Center must be a complete no-op
+        coordinator.handleNotificationResponse(
+            actionIdentifier: UNNotificationDismissActionIdentifier,
+            userInfo: ["alarmId": 301]
+        )
+        XCTAssertFalse(coordinator.isPresentingAlert)
+        XCTAssertNil(sessionStore.loadSession(), "Swiping notification must NEVER plant a dormant RINGING session")
+
+        // Tapping notification opens ringing session
+        coordinator.handleNotificationResponse(
+            actionIdentifier: UNNotificationDefaultActionIdentifier,
+            userInfo: ["alarmId": 301]
+        )
+        XCTAssertTrue(coordinator.isPresentingAlert)
+        XCTAssertEqual(coordinator.activeAlertViewModel?.uiState.stage, .ringing)
+
+        // Tapping Snooze from banner while alert is open must schedule snooze AND finish/dismiss active session!
+        coordinator.handleNotificationResponse(
+            actionIdentifier: IOSAlarmSchedulerImpl.actionSnoozeIdentifier,
+            userInfo: ["alarmId": 301]
+        )
+        XCTAssertEqual(scheduler.snoozedCalls.last?.0, 301)
+        XCTAssertFalse(coordinator.isPresentingAlert, "Banner snooze must finish active alert session and silence audio")
+        XCTAssertNil(sessionStore.loadSession())
+    }
+
+    func testAppActivationCatchesDueOneShotAtPlus8SecondsWithoutDisablingPrematurely() {
+        let cal = AlarmItem.gregorianCalendar()
+        let fireDate = cal.date(from: DateComponents(year: 2026, month: 11, day: 28, hour: 5, minute: 0, second: 0))!
+        let fireMillis = Int64((fireDate.timeIntervalSince1970 * 1000.0).rounded())
+
+        let oneShot = AlarmItem(
+            id: 404,
+            hour: 5,
+            minute: 0,
+            repeatDays: [],
+            isEnabled: true,
+            explicitTriggerMillis: fireMillis
+        )
+        repo.saveAlarm(oneShot)
+
+        // User opens app from icon at 05:00:08 (+8s)
+        coordinator.handleAppDidBecomeActive(nowDate: fireDate.addingTimeInterval(8.0))
+
+        XCTAssertTrue(coordinator.isPresentingAlert, "Opening app at +8s must catch due one-shot alarm")
+        XCTAssertEqual(coordinator.activeAlertViewModel?.uiState.alarmId, 404)
+        XCTAssertTrue(repo.getAlarmById(404)?.isEnabled ?? false, "One-shot alarm must remain enabled until Wird is completed")
+
+        // Entering background during active real session schedules escape reminders and preserves session
+        coordinator.handleAppDidEnterBackground()
+        XCTAssertTrue(scheduler.escapeScheduledIds.contains(404))
+        XCTAssertNotNil(sessionStore.loadSession())
+
+        // Returning to active cancels escape reminders without disabling the active alarm
+        coordinator.handleAppDidBecomeActive(nowDate: fireDate.addingTimeInterval(20.0))
+        XCTAssertTrue(scheduler.escapeCancelledIds.contains(404))
+        XCTAssertTrue(repo.getAlarmById(404)?.isEnabled ?? false)
     }
 
     func testForegroundMonitorDoesNotFireTomorrowOneShotInSameMinute() {
@@ -68,9 +136,8 @@ final class AlarmSessionCoordinatorTests: XCTestCase {
         repo.saveAlarm(oneShotTomorrow)
 
         coordinator.checkForegroundDueAlarms(nowDate: nowDate)
-        XCTAssertFalse(coordinator.isPresentingAlert, "Tomorrow's one-shot alarm must NOT fire during today's 05:30 minute")
+        XCTAssertFalse(coordinator.isPresentingAlert)
 
-        // When tomorrow actually arrives, it fires cleanly once
         coordinator.checkForegroundDueAlarms(nowDate: tomorrowDate.addingTimeInterval(2.0))
         XCTAssertTrue(coordinator.isPresentingAlert)
         XCTAssertEqual(coordinator.activeAlertViewModel?.uiState.alarmId, 101)
@@ -87,13 +154,11 @@ final class AlarmSessionCoordinatorTests: XCTestCase {
         XCTAssertTrue(coordinator.isPresentingAlert)
         XCTAssertEqual(coordinator.activeAlertViewModel?.uiState.alarmId, 1)
 
-        // Finish first alarm session within the same 5s window -> second alarm triggers, first is deduplicated
         coordinator.finishSession()
         coordinator.checkForegroundDueAlarms(nowDate: nowDate.addingTimeInterval(1.0))
         XCTAssertTrue(coordinator.isPresentingAlert)
         XCTAssertEqual(coordinator.activeAlertViewModel?.uiState.alarmId, 2)
 
-        // Finish second -> neither re-fires in same minute
         coordinator.finishSession()
         coordinator.checkForegroundDueAlarms(nowDate: nowDate.addingTimeInterval(2.0))
         XCTAssertFalse(coordinator.isPresentingAlert)
@@ -116,7 +181,6 @@ final class AlarmSessionCoordinatorTests: XCTestCase {
         await fulfillment(of: [exp1], timeout: 1.0)
         XCTAssertEqual(deliveredOptions, [])
 
-        // Another alarm arriving while reading must never play .sound over recitation
         let otherAlarm = AlarmItem(id: 56, hour: 5, minute: 1, repeatDays: [1], isEnabled: true)
         repo.saveAlarm(otherAlarm)
         let exp2 = expectation(description: "willPresent secondary")
@@ -129,7 +193,6 @@ final class AlarmSessionCoordinatorTests: XCTestCase {
 
         coordinator.finishSession()
 
-        // Disabled alarm must suppress completely and cancel
         repo.saveAlarm(alarm.copyWith(isEnabled: false))
         let exp3 = expectation(description: "willPresent disabled")
         coordinator.handleWillPresentNotification(userInfo: ["alarmId": 55]) { opts in
@@ -142,13 +205,11 @@ final class AlarmSessionCoordinatorTests: XCTestCase {
     }
 
     func testRestoreSessionBackgroundPreviewStopAndTimeChangeReschedule() {
-        // Preview stops immediately on entering background
         coordinator.presentPreview(config: PreviewAlarmConfiguration(startPage: 10, pageCount: 2))
         XCTAssertTrue(coordinator.isPresentingAlert)
         coordinator.handleAppDidEnterBackground()
         XCTAssertFalse(coordinator.isPresentingAlert)
 
-        // Real session restores cleanly from store
         sessionStore.saveSession(
             PersistedAlarmSession(
                 active: true,
@@ -170,7 +231,7 @@ final class AlarmSessionCoordinatorTests: XCTestCase {
         XCTAssertTrue(scheduler.cancelledFollowUps.contains(77))
         coordinator.finishSession()
 
-        // Time change disables expired one-shots, clears expired snoozes, and reschedules active alarms
+        // Time change disables expired one-shots outside the 95s grace window and clears expired snoozes
         let nowMillis: Int64 = 1_795_000_000_000
         let expiredOneShot = AlarmItem(
             id: 200,
@@ -178,7 +239,7 @@ final class AlarmSessionCoordinatorTests: XCTestCase {
             minute: 0,
             repeatDays: [],
             isEnabled: true,
-            explicitTriggerMillis: nowMillis - 60_000
+            explicitTriggerMillis: nowMillis - 120_000
         )
         let activeRepeatingWithExpiredSnooze = AlarmItem(
             id: 201,
@@ -186,7 +247,7 @@ final class AlarmSessionCoordinatorTests: XCTestCase {
             minute: 0,
             repeatDays: [1, 3],
             isEnabled: true,
-            snoozeTriggerMillis: nowMillis - 10_000
+            snoozeTriggerMillis: nowMillis - 120_000
         )
         repo.saveAlarms([expiredOneShot, activeRepeatingWithExpiredSnooze])
 

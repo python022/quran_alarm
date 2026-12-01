@@ -30,6 +30,26 @@ public func normalizeArabicForSearch(_ input: String) -> String {
     return result
 }
 
+public func matchesSurahSearchQuery(_ surah: SurahInfo, rawQuery: String) -> Bool {
+    let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return true }
+    let normalized = normalizeArabicForSearch(trimmed)
+    let strippedPrefix: String = {
+        if normalized.hasPrefix("سوره ") {
+            let rest = normalized.dropFirst("سوره ".count).trimmingCharacters(in: .whitespacesAndNewlines)
+            return rest.isEmpty ? normalized : rest
+        }
+        return normalized
+    }()
+
+    let normalizedName = normalizeArabicForSearch(surah.nameArabic)
+    let normalizedWithTitle = "سوره \(normalizedName)"
+    return normalizedName.contains(strippedPrefix)
+        || normalizedWithTitle.contains(normalized)
+        || String(surah.number).contains(strippedPrefix)
+        || String(surah.startPage).contains(strippedPrefix)
+}
+
 public struct SurahSearchPickerSheet: View {
     public let title: String
     public let onSelectSurah: (SurahInfo) -> Void
@@ -43,14 +63,7 @@ public struct SurahSearchPickerSheet: View {
     }
 
     private var filteredSurahs: [SurahInfo] {
-        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return QuranStructure.surahs }
-        let q = normalizeArabicForSearch(trimmed)
-        return QuranStructure.surahs.filter { surah in
-            normalizeArabicForSearch(surah.nameArabic).contains(q)
-                || String(surah.number).contains(q)
-                || String(surah.startPage).contains(q)
-        }
+        QuranStructure.surahs.filter { matchesSurahSearchQuery($0, rawQuery: searchQuery) }
     }
 
     public var body: some View {

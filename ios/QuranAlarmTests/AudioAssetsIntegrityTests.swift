@@ -4,14 +4,16 @@ import XCTest
 
 final class AudioAssetsIntegrityTests: XCTestCase {
 
-    func testAllBundledM4AAssetsPlayableAndNetworkSchemesRejected() throws {
+    func testAllBundledM4AAssetsPlayableAndCalmToneRemoved() throws {
         let presets: [String?] = [
             nil,
             AlarmSoundPresets.uriAdhanFajr,
             AlarmSoundPresets.uriEidTakbeer,
-            AlarmSoundPresets.uriCalmTone,
             AlarmSoundPresets.uriQuranAlert
         ]
+
+        XCTAssertFalse(AlarmSoundPresets.presetOptions.contains { $0.title == "نغمة هادئة" })
+        XCTAssertEqual(AlarmSoundPresets.getTitleForUri("builtin://calm_tone"), "النغمة الافتراضية")
 
         for uri in presets {
             let url = AlarmSoundPresets.resolveAudioURL(for: uri, bundle: .main)
@@ -22,6 +24,9 @@ final class AudioAssetsIntegrityTests: XCTestCase {
             }
         }
 
+        // Legacy saved calm_tone falls back safely to quran_alert without crashing
+        XCTAssertNotNil(AlarmSoundPresets.resolveAudioURL(for: "builtin://calm_tone", bundle: .main))
+
         XCTAssertNil(AlarmSoundPresets.resolveAudioURL(for: "https://example.com/alarm.mp3", bundle: .main))
         XCTAssertNil(AlarmSoundPresets.resolveAudioURL(for: "http://example.com/alarm.mp3", bundle: .main))
         XCTAssertNil(AlarmSoundPresets.resolveAudioURL(for: "ftp://example.com/alarm.mp3", bundle: .main))
@@ -31,7 +36,6 @@ final class AudioAssetsIntegrityTests: XCTestCase {
         let presets = [
             AlarmSoundPresets.uriAdhanFajr,
             AlarmSoundPresets.uriEidTakbeer,
-            AlarmSoundPresets.uriCalmTone,
             AlarmSoundPresets.uriQuranAlert
         ]
 

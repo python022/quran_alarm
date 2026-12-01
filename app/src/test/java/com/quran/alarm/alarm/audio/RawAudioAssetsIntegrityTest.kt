@@ -19,15 +19,17 @@ class RawAudioAssetsIntegrityTest {
     }
 
     @Test
-    fun keepXml_protectsAllBuiltInAlarmRawSoundsFromResourceShrinking() {
+    fun keepXml_protectsAllBuiltInAlarmRawSoundsAndOmitsRemovedCalmTone() {
         val rawDir = resolveRawDir()
         val keepXml = File(rawDir, "keep.xml")
         assertTrue("res/raw/keep.xml must exist to guard R.raw assets in release builds", keepXml.exists())
 
         val content = keepXml.readText()
-        for (name in listOf("@raw/adhan_fajr", "@raw/calm_tone", "@raw/eid_takbeer", "@raw/quran_alert")) {
+        for (name in listOf("@raw/adhan_fajr", "@raw/eid_takbeer", "@raw/quran_alert")) {
             assertTrue("keep.xml must retain $name", content.contains(name))
         }
+        assertFalse("keep.xml must not reference removed @raw/calm_tone", content.contains("@raw/calm_tone"))
+        assertFalse("calm_tone.webm must be deleted from res/raw", File(rawDir, "calm_tone.webm").exists())
     }
 
     @Test
@@ -55,21 +57,5 @@ class RawAudioAssetsIntegrityTest {
 
             assertEquals("$fileName must have clean faststart box layout", listOf("ftyp", "moov", "mdat"), topBoxes)
         }
-    }
-
-    @Test
-    fun calmToneWebmAsset_existsWithValidEbmlHeader() {
-        val rawDir = resolveRawDir()
-        val file = File(rawDir, "calm_tone.webm")
-        assertTrue("calm_tone.webm must exist", file.exists())
-        assertTrue("calm_tone.webm must be non-empty", file.length() > 100_000L)
-
-        val header = file.inputStream().use { input ->
-            ByteArray(4).also { input.read(it) }
-        }
-        assertEquals(0x1A.toByte(), header[0])
-        assertEquals(0x45.toByte(), header[1])
-        assertEquals(0xDF.toByte(), header[2])
-        assertEquals(0xA3.toByte(), header[3])
     }
 }

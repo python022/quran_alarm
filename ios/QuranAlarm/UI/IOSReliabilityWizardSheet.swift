@@ -5,6 +5,8 @@ public struct IOSReliabilityWizardSheet: View {
     public let onRefresh: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @StateObject private var testAudioManager = SmartAlarmAudioManager()
+    @State private var isTestingSound = false
 
     public init(status: IOSDeviceReadinessStatus, onRefresh: @escaping () -> Void) {
         self.status = status
@@ -19,7 +21,7 @@ public struct IOSReliabilityWizardSheet: View {
                         Text("جهاز iPhone (نظام iOS)")
                             .font(QuranTypography.cairo(13, weight: .semibold))
                             .foregroundColor(QuranColors.goldBadgeText)
-                        Text("لضمان رنين منبه القرآن الكريم على شاشة القفل، يعتمد نظام iOS على الإشعارات الحساسة للوقت (Time-Sensitive Notifications) ومستوى صوت الوسائط داخل التطبيق عند القراءة.")
+                        Text("يعتمد الرنين على شاشة القفل في iOS على الإشعارات الحساسة للوقت (Time-Sensitive) التي تخترق نمط التركيز، بينما يخضع صوت القفل لمفتاح الصامت الفيزيائي ومستوى صوت الرنين والتنبيهات في النظام.")
                             .font(QuranTypography.cairo(12, weight: .regular))
                             .foregroundColor(QuranColors.textSecondary)
                             .lineSpacing(3)
@@ -58,7 +60,7 @@ public struct IOSReliabilityWizardSheet: View {
                     if status.isTimeSensitiveSupported {
                         stepRow(
                             title: "الإشعارات الحساسة للوقت (Time-Sensitive)",
-                            statusText: status.isTimeSensitiveEnabled ? "مفعّل ✓" : "يتطلب تفعيل",
+                            statusText: status.isTimeSensitiveEnabled ? "مفعّل ✓" : "يتطلب تفعيل لتجاوز نمط التركيز",
                             isOk: status.isTimeSensitiveEnabled,
                             actionLabel: "فتح الإعدادات"
                         ) {
@@ -67,28 +69,52 @@ public struct IOSReliabilityWizardSheet: View {
                     } else {
                         stepRow(
                             title: "الإشعارات الحساسة للوقت (Time-Sensitive)",
-                            statusText: "يتطلب تفعيل صلاحية Time-Sensitive في ملف التوقيع",
+                            statusText: "يتطلب توقيع التطبيق بملف Apple Developer يدعم Time-Sensitive على الجهاز الحقيقي",
                             isOk: false,
                             actionLabel: nil,
                             onAction: {}
                         )
                     }
 
-                    if status.isOutputVolumeLow {
-                        stepRow(
-                            title: "مستوى صوت الوسائط في الآيفون",
-                            statusText: "تنبيه: مستوى صوت الجهاز منخفض حالياً، يُنصح برفع الصوت لضمان وضوح الرنين داخل التطبيق",
-                            isOk: false,
-                            actionLabel: nil,
-                            onAction: {}
-                        )
+                    stepRow(
+                        title: "مستوى صوت الوسائط داخل التطبيق",
+                        statusText: status.isOutputVolumeLow
+                            ? "تنبيه: مستوى الصوت منخفض (< 25%)، ارفع صوت الآيفون وتأكد من رفع صوت الرنين والتنبيهات"
+                            : "مناسب ✓",
+                        isOk: !status.isOutputVolumeLow,
+                        actionLabel: nil,
+                        onAction: {}
+                    )
+
+                    Button {
+                        if isTestingSound {
+                            testAudioManager.stopAlarm()
+                            isTestingSound = false
+                        } else {
+                            isTestingSound = true
+                            testAudioManager.previewSound(
+                                soundUriString: AlarmSoundPresets.uriQuranAlert,
+                                volumeLevel: 100,
+                                durationMs: 4_000,
+                                onError: { isTestingSound = false },
+                                onComplete: { isTestingSound = false }
+                            )
+                        }
+                    } label: {
+                        Text(isTestingSound ? "إيقاف اختبار الصوت ⏹" : "اختبار صوت المنبه الآن ▶")
+                            .font(QuranTypography.cairo(13, weight: .semibold))
+                            .foregroundColor(isTestingSound ? QuranColors.textPrimary : QuranColors.ctaText)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 42)
+                            .background(isTestingSound ? QuranColors.dangerRed : QuranColors.ctaBg)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("ملاحظات مهمة لنظام iOS:")
+                        Text("إرشادات ضرورية لمستخدمي iPhone:")
                             .font(QuranTypography.cairo(13, weight: .semibold))
                             .foregroundColor(QuranColors.goldBadgeText)
-                        Text("• تأكد من إلغاء زر الصامت الجانبي ليصل صوت إشعار القفل بوضوح.\n• ارفع مستوى صوت الوسائط في الجهاز لأن شريط درجة الصوت يضبط نسبة الصوت داخل التطبيق.\n• عند فتح شاشة المنبه داخل التطبيق، يعمل الصوت مباشرة عبر مسار الوسائط ويتوقف تلقائياً بمجرد ضغط «بدء قراءة الورد».")
+                        Text("• أوقف الوضع الصامت الجانبي (Silent Mode) وارفع «الرنين والتنبيهات» من إعدادات الأصوات والحس اللمسي؛ لأن نظام iOS يكتم إشعارات شاشة القفل عند تفعيل المفتاح الصامت الفيزيائي.\n• داخل التطبيق يتجاوز الصوتُ الوضعَ الصامت تلقائياً عبر مسار الوسائط، وإذا تم الخروج للشاشة الرئيسية قبل إتمام الورد يرسل التطبيق تذكيرات متتابعة لإعادتك لإكمال القراءة.")
                             .font(QuranTypography.cairo(12, weight: .regular))
                             .foregroundColor(QuranColors.textSecondary)
                             .lineSpacing(4)
@@ -110,6 +136,8 @@ public struct IOSReliabilityWizardSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("تم") {
+                        testAudioManager.stopAlarm()
+                        isTestingSound = false
                         onRefresh()
                         dismiss()
                     }
@@ -119,6 +147,10 @@ public struct IOSReliabilityWizardSheet: View {
             }
         }
         .onAppear(perform: onRefresh)
+        .onDisappear {
+            testAudioManager.stopAlarm()
+            isTestingSound = false
+        }
     }
 
     private func stepRow(

@@ -12,7 +12,10 @@ public struct IOSDeviceReadinessStatus: Equatable {
     public let authorizationDetermined: Bool
 
     public var needsAttention: Bool {
-        !isNotificationsAuthorized || !isSoundEnabled || (isTimeSensitiveSupported && !isTimeSensitiveEnabled)
+        !isNotificationsAuthorized
+            || !isSoundEnabled
+            || (isTimeSensitiveSupported && !isTimeSensitiveEnabled)
+            || isOutputVolumeLow
     }
 
     public init(
@@ -34,7 +37,8 @@ public struct IOSDeviceReadinessStatus: Equatable {
 
 public enum IOSDeviceReadinessHelper {
     public static func fetchReadinessStatus() async -> IOSDeviceReadinessStatus {
-        if ProcessInfo.processInfo.arguments.contains("-UITestMode") {
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-UITestMode") || args.contains("-UITestSkipSystemPrompts") {
             return IOSDeviceReadinessStatus(
                 isNotificationsAuthorized: true,
                 isSoundEnabled: true,
@@ -45,7 +49,7 @@ public enum IOSDeviceReadinessHelper {
             )
         }
 
-        let outputVolumeLow = AVAudioSession.sharedInstance().outputVolume < 0.2
+        let outputVolumeLow = AVAudioSession.sharedInstance().outputVolume < 0.25
 
         return await withCheckedContinuation { continuation in
             UNUserNotificationCenter.current().getNotificationSettings { settings in

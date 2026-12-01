@@ -172,6 +172,26 @@ class AddEditAlarmStateHolder(
             }
         }
 
+    fun computeDraftCountdownText(nowMillis: Long = System.currentTimeMillis()): String =
+        AlarmUiFormatters.formatDraftTriggerCountdown(
+            hour12 = hour12,
+            minute = minute,
+            isAm = isAm,
+            repeatDays = repeatDays,
+            nowMillis = nowMillis
+        )
+
+    val wirdSelectionSummary: com.quran.alarm.ui.WirdSelectionSummary
+        get() = AlarmUiFormatters.buildWirdSelectionSummary(
+            isAyahModeActive = isAyahModeActive,
+            selectedStartSurah = selectedStartSurah,
+            startAyahInput = startAyahInput,
+            dailyAyahCountInput = dailyAyahCountInput,
+            startPage = startPage,
+            endPage = effectiveEndPage,
+            calculatedPageCount = calculatedPageCount
+        )
+
     fun syncPagesToMode(mode: WirdSelectionMode) {
         if (mode != selectionMode || mode != WirdSelectionMode.PAGES) {
             preservedWrappedPageCount = null

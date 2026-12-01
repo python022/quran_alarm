@@ -169,6 +169,27 @@ public final class AddEditAlarmViewModel: ObservableObject {
         return endPage
     }
 
+    public var draftCountdownText: String {
+        AlarmUiFormatters.formatDraftTriggerCountdown(
+            hour12: hour12,
+            minute: minute,
+            isAm: isAm,
+            repeatDays: repeatDays
+        )
+    }
+
+    public var wirdSelectionSummary: WirdSelectionSummary {
+        AlarmUiFormatters.buildWirdSelectionSummary(
+            isAyahModeActive: isAyahModeActive,
+            selectedStartSurah: selectedStartSurah,
+            startAyahInput: startAyahInput,
+            dailyAyahCountInput: dailyAyahCountInput,
+            startPage: startPage,
+            endPage: effectiveEndPage,
+            calculatedPageCount: calculatedPageCount
+        )
+    }
+
     public func syncPagesToMode(_ mode: WirdSelectionMode) {
         if mode != selectionMode || mode != .pages {
             preservedWrappedPageCount = nil

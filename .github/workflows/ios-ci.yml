@@ -9,6 +9,8 @@ on:
       - 'app/src/main/res/font/**'
       - 'app/src/main/res/raw/**'
       - '.github/workflows/ios-ci.yml'
+      - 'roadmap.md'
+      - 'README.md'
   pull_request:
     branches: [ main ]
     paths:
@@ -17,6 +19,8 @@ on:
       - 'app/src/main/res/font/**'
       - 'app/src/main/res/raw/**'
       - '.github/workflows/ios-ci.yml'
+      - 'roadmap.md'
+      - 'README.md'
   workflow_dispatch:
 
 jobs:
@@ -45,6 +49,8 @@ jobs:
           ats = info.get("NSAppTransportSecurity", {})
           assert ats.get("NSAllowsArbitraryLoads") is False, "NSAllowsArbitraryLoads must be false"
           assert "audio" not in info.get("UIBackgroundModes", []), "UIBackgroundModes must not declare audio"
+          launch = info.get("UILaunchScreen", {})
+          assert launch.get("UIColorName") == "LaunchBackground", "UILaunchScreen UIColorName must match LaunchBackground asset"
           fonts = info.get("UIAppFonts", [])
           for required in ["cairo_regular.ttf", "cairo_medium.ttf", "cairo_semibold.ttf", "cairo_bold.ttf"]:
               assert required in fonts, f"Missing {required} in UIAppFonts"
@@ -72,9 +78,11 @@ jobs:
 
       - name: Verify Essential iOS Repository Files
         run: |
+          test -f README.md || exit 1
           test -f roadmap.md || exit 1
           test -f ios/project.yml || exit 1
           test -f ios/QuranAlarm/QuranAlarm.entitlements || exit 1
+          test -f ios/QuranAlarm/Assets.xcassets/LaunchBackground.colorset/Contents.json || exit 1
           test -f ios/scripts/prepare_ios_resources.sh || exit 1
           test -f ios/scripts/package_unsigned_ipa.sh || exit 1
           test -f ios/QuranAlarm/Assets.xcassets/AppIcon.appiconset/AppIcon.png || exit 1

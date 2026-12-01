@@ -576,7 +576,7 @@ private fun RingingStageContent(
                 )
             ) {
                 Text(
-                    text = "📖 بدء قراءة الورد",
+                    text = "بدء قراءة الورد",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = QuranColors.CtaText

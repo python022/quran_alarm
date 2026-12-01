@@ -1,5 +1,16 @@
 import Foundation
 
+public struct WirdSelectionSummary: Equatable {
+    public let rangeText: String
+    public let livePreviewHeadline: String
+    public let livePreviewSubline: String
+    public let forecastSummary: String
+    public let estimatedTime: String
+    public let pageCount: Int
+    public var isVeryLarge: Bool { pageCount > 20 }
+    public var isModeratelyLarge: Bool { (11...20).contains(pageCount) }
+}
+
 /// Pure Arabic UI formatters matching Android AlarmUiFormatters.kt 1-to-1.
 public enum AlarmUiFormatters {
     private static let posixLocale = Locale(identifier: "en_US_POSIX")
@@ -279,5 +290,105 @@ public enum AlarmUiFormatters {
         let date = Date(timeIntervalSince1970: Double(timeMillis) / 1000.0)
         let comps = cal.dateComponents([.hour, .minute], from: date)
         return String(format: "%02d:%02d", locale: posixLocale, comps.hour ?? 0, comps.minute ?? 0)
+    }
+
+    public static func computeNextAlarmCountdown(
+        alarms: [AlarmItem],
+        nowMillis: Int64 = AlarmItem.currentMillis()
+    ) -> String {
+        let nextEntry = alarms
+            .filter(\.isEnabled)
+            .map { ($0, $0.getEffectiveNextTriggerMillis(fromMillis: nowMillis)) }
+            .min { $0.1 < $1.1 }
+
+        guard let (alarm, nextTrigger) = nextEntry else {
+            return "لا توجد منبهات نشطة"
+        }
+
+        let targetDayName: String? = (1...6).contains(alarm.repeatDays.count)
+            ? getDayName(AlarmItem.gregorianCalendar().component(.weekday, from: Date(timeIntervalSince1970: Double(nextTrigger) / 1000.0)))
+            : nil
+
+        return formatNextAlarmCountdown(
+            triggerMillis: nextTrigger,
+            fromMillis: nowMillis,
+            targetDayName: targetDayName
+        )
+    }
+
+    public static func formatDraftTriggerCountdown(
+        hour12: Int,
+        minute: Int,
+        isAm: Bool,
+        repeatDays: Set<Int>,
+        nowMillis: Int64 = AlarmItem.currentMillis()
+    ) -> String {
+        let current24 = toHour24(hour12: hour12, isAm: isAm)
+        let previewAlarm = AlarmItem(id: 0, hour: current24, minute: minute, repeatDays: repeatDays)
+        let trigger = previewAlarm.getNextTriggerMillis(fromMillis: nowMillis)
+        let dayName: String? = (1...6).contains(repeatDays.count)
+            ? getDayName(AlarmItem.gregorianCalendar().component(.weekday, from: Date(timeIntervalSince1970: Double(trigger) / 1000.0)))
+            : nil
+        return "⏰ " + formatNextAlarmCountdown(
+            triggerMillis: trigger,
+            fromMillis: nowMillis,
+            targetDayName: dayName
+        )
+    }
+
+    public static func buildWirdSelectionSummary(
+        isAyahModeActive: Bool,
+        selectedStartSurah: Int,
+        startAyahInput: Int,
+        dailyAyahCountInput: Int,
+        startPage: Int,
+        endPage: Int,
+        calculatedPageCount: Int
+    ) -> WirdSelectionSummary {
+        let safeCount = max(calculatedPageCount, 1)
+        if isAyahModeActive {
+            let surah = QuranStructure.getSurahByNumber(selectedStartSurah)
+            let safeStart = min(max(startAyahInput, 1), surah.ayahCount)
+            let safeDaily = min(max(dailyAyahCountInput, 1), surah.ayahCount)
+            let safeEnd = QuranStructure.computeEndAyah(
+                surahNumber: selectedStartSurah,
+                startAyah: safeStart,
+                dailyAyahCount: safeDaily
+            ) ?? safeStart
+            let surahForecast = QuranStructure.calculateSurahWirdForecast(
+                surahNumber: selectedStartSurah,
+                startAyah: safeStart,
+                dailyAyahs: safeDaily
+            )
+            let estimated = formatEstimatedReadingTime(
+                pageCount: safeCount,
+                ayahCount: safeDaily,
+                surahTotalAyahs: surah.ayahCount
+            )
+            let pagesLabel = startPage == endPage
+                ? "صفحة \(startPage) (صفحة واحدة)"
+                : "ص \(startPage)-\(endPage) (\(formatPagesCount(safeCount)))"
+            let rangeText = "سورة \(surah.nameArabic) • من آية \(safeStart) إلى آية \(safeEnd) (\(formatAyahsCount(safeDaily)))"
+            return WirdSelectionSummary(
+                rangeText: rangeText,
+                livePreviewHeadline: "معاينة الورد: سورة \(surah.nameArabic) • من آية \(safeStart) إلى آية \(safeEnd) (\(formatAyahsCount(safeDaily)) • \(pagesLabel))",
+                livePreviewSubline: "⏱ الوقت التقريبي للقراءة: \(estimated)",
+                forecastSummary: surahForecast.forecastSummary,
+                estimatedTime: estimated,
+                pageCount: safeCount
+            )
+        }
+
+        let rangeText = formatPageRangeSummary(startPage: startPage, endPage: endPage)
+        let estimated = formatEstimatedReadingTime(pageCount: safeCount)
+        let khatmaForecast = QuranStructure.calculateKhatmaForecast(startPage: startPage, dailyPages: safeCount)
+        return WirdSelectionSummary(
+            rangeText: rangeText,
+            livePreviewHeadline: "معاينة الورد: \(rangeText)",
+            livePreviewSubline: " إجمالي الورد: \(formatPagesCount(safeCount)) • ⏱ الوقت التقريبي: \(estimated)",
+            forecastSummary: khatmaForecast.forecastSummary,
+            estimatedTime: estimated,
+            pageCount: safeCount
+        )
     }
 }

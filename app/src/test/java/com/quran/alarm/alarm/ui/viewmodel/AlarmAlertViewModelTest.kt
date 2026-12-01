@@ -375,10 +375,11 @@ class AlarmAlertViewModelTest {
         )
         assertEquals("تكبيرات العيد", takbeerTitle)
 
-        val calmTitle = com.quran.alarm.alarm.domain.model.AlarmSoundPresets.getTitleForUri(
-            com.quran.alarm.alarm.domain.model.AlarmSoundPresets.URI_CALM_TONE
+        val legacyCalmTitle = com.quran.alarm.alarm.domain.model.AlarmSoundPresets.getTitleForUri("builtin://calm_tone")
+        assertEquals("النغمة الافتراضية", legacyCalmTitle)
+        assertFalse(
+            com.quran.alarm.alarm.domain.model.AlarmSoundPresets.PRESET_OPTIONS.any { it.title == "نغمة هادئة" }
         )
-        assertEquals("نغمة هادئة", calmTitle)
 
         val alertTitle = com.quran.alarm.alarm.domain.model.AlarmSoundPresets.getTitleForUri(
             com.quran.alarm.alarm.domain.model.AlarmSoundPresets.URI_QURAN_ALERT
@@ -745,7 +746,7 @@ class AlarmAlertViewModelTest {
         )
         fakeAlarmRepo.saveAlarm(alarm)
         fakeLineRepo.ayahLineRanges[Triple(2, 1, 5) to 2] = 3..6
-        fakeLineRepo.ayahRangeInfos[Triple(2, 6, 10)] = AyahPageRange(startPage = 3, endPage = 3, startLine = 1, endLine = 7)
+        fakeLineRepo.ayahRangeInfos[Triple(2, 6, 10)] = AyahPageRange(startPage = 3, endPage = 3)
 
         viewModel.initialize(
             alarmId = 77,

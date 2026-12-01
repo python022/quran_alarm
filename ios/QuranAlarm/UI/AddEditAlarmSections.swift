@@ -16,7 +16,6 @@ struct WirdConfigurationSection: View {
     let isAyahModeActive: Bool
     let isSequential: Bool
     let calculatedPageCount: Int
-    let forecast: KhatmaForecast
 
     let onSelectMode: (WirdSelectionMode) -> Void
     let onStartSurahSelected: (Int) -> Void
@@ -39,7 +38,7 @@ struct WirdConfigurationSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("📖 تحديد الورد القرآني")
+            Text(" تحديد الورد القرآني")
                 .font(QuranTypography.cairo(15, weight: .semibold))
                 .foregroundColor(QuranColors.textPrimary)
 
@@ -109,8 +108,7 @@ struct WirdConfigurationSection: View {
                 dailyAyahCountInput: dailyAyahCountInput,
                 startPage: startPage,
                 endPage: endPage,
-                calculatedPageCount: calculatedPageCount,
-                forecast: forecast
+                calculatedPageCount: calculatedPageCount
             )
 
             HStack {
@@ -381,11 +379,19 @@ struct WirdLivePreviewBox: View {
     let startPage: Int
     let endPage: Int
     let calculatedPageCount: Int
-    let forecast: KhatmaForecast
 
     var body: some View {
-        let isVeryLarge = calculatedPageCount > 20
-        let isModeratelyLarge = (11...20).contains(calculatedPageCount)
+        let summary = AlarmUiFormatters.buildWirdSelectionSummary(
+            isAyahModeActive: isAyahModeActive,
+            selectedStartSurah: selectedStartSurah,
+            startAyahInput: startAyahInput,
+            dailyAyahCountInput: dailyAyahCountInput,
+            startPage: startPage,
+            endPage: endPage,
+            calculatedPageCount: calculatedPageCount
+        )
+        let isVeryLarge = summary.isVeryLarge
+        let isModeratelyLarge = summary.isModeratelyLarge
 
         let borderColor: Color = isVeryLarge
             ? QuranColors.dangerRed.opacity(0.7)
@@ -395,52 +401,15 @@ struct WirdLivePreviewBox: View {
             : (isModeratelyLarge ? QuranColors.warningOrangeBg : QuranColors.goldBadgeBg)
 
         VStack(alignment: .leading, spacing: 4) {
-            if isAyahModeActive {
-                let sameSurah = QuranStructure.getSurahByNumber(selectedStartSurah)
-                let safeStart = min(max(startAyahInput, 1), sameSurah.ayahCount)
-                let safeDaily = min(max(dailyAyahCountInput, 1), sameSurah.ayahCount)
-                let safeEnd = QuranStructure.computeEndAyah(
-                    surahNumber: selectedStartSurah,
-                    startAyah: safeStart,
-                    dailyAyahCount: safeDaily
-                ) ?? safeStart
-                let surahForecast = QuranStructure.calculateSurahWirdForecast(
-                    surahNumber: selectedStartSurah,
-                    startAyah: safeStart,
-                    dailyAyahs: safeDaily
-                )
-                let estimatedTime = AlarmUiFormatters.formatEstimatedReadingTime(
-                    pageCount: calculatedPageCount,
-                    ayahCount: safeDaily,
-                    surahTotalAyahs: sameSurah.ayahCount
-                )
-                let pagesLabel = startPage == endPage
-                    ? "صفحة \(startPage) (صفحة واحدة)"
-                    : "ص \(startPage)-\(endPage) (\(AlarmUiFormatters.formatPagesCount(calculatedPageCount)))"
-
-                Text("معاينة الورد: سورة \(sameSurah.nameArabic) • من آية \(safeStart) إلى آية \(safeEnd) (\(AlarmUiFormatters.formatAyahsCount(safeDaily)) • \(pagesLabel))")
-                    .font(QuranTypography.cairo(13, weight: .semibold))
-                    .foregroundColor(QuranColors.textPrimary)
-                Text("⏱ الوقت التقريبي للقراءة: \(estimatedTime)")
-                    .font(QuranTypography.cairo(12, weight: .medium))
-                    .foregroundColor(QuranColors.activePillText)
-                Text(surahForecast.forecastSummary)
-                    .font(QuranTypography.cairo(12, weight: .regular))
-                    .foregroundColor(QuranColors.goldBadgeText)
-            } else {
-                let rangeSummary = AlarmUiFormatters.formatPageRangeSummary(startPage: startPage, endPage: endPage)
-                let estimatedTime = AlarmUiFormatters.formatEstimatedReadingTime(pageCount: calculatedPageCount)
-
-                Text("معاينة الورد: \(rangeSummary)")
-                    .font(QuranTypography.cairo(13, weight: .semibold))
-                    .foregroundColor(QuranColors.textPrimary)
-                Text("📊 إجمالي الورد: \(AlarmUiFormatters.formatPagesCount(calculatedPageCount)) • ⏱ الوقت التقريبي: \(estimatedTime)")
-                    .font(QuranTypography.cairo(12, weight: .medium))
-                    .foregroundColor(QuranColors.activePillText)
-                Text(forecast.forecastSummary)
-                    .font(QuranTypography.cairo(12, weight: .regular))
-                    .foregroundColor(QuranColors.goldBadgeText)
-            }
+            Text(summary.livePreviewHeadline)
+                .font(QuranTypography.cairo(13, weight: .semibold))
+                .foregroundColor(QuranColors.textPrimary)
+            Text(summary.livePreviewSubline)
+                .font(QuranTypography.cairo(12, weight: .medium))
+                .foregroundColor(QuranColors.activePillText)
+            Text(summary.forecastSummary)
+                .font(QuranTypography.cairo(12, weight: .regular))
+                .foregroundColor(QuranColors.goldBadgeText)
 
             if isVeryLarge {
                 Text("⚠ تنبيه: الورد كبير جداً (\(AlarmUiFormatters.formatPagesCount(calculatedPageCount)))، وقد يتطلب وقتاً طويلاً لإتمامه قبل إغلاق المنبه.")

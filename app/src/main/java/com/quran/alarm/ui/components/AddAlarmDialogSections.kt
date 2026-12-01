@@ -60,7 +60,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.quran.alarm.alarm.domain.model.AlarmItem
 import com.quran.alarm.alarm.domain.model.AlarmSoundPresets
-import com.quran.alarm.alarm.domain.model.KhatmaForecast
 import com.quran.alarm.alarm.domain.model.QuranStructure
 import com.quran.alarm.alarm.domain.model.WirdSelectionMode
 import com.quran.alarm.alarm.ui.viewmodel.AlarmLabelPreset
@@ -88,7 +87,6 @@ internal fun WirdConfigurationSection(
     isAyahModeActive: Boolean,
     isSequential: Boolean,
     calculatedPageCount: Int,
-    forecast: KhatmaForecast,
     onSelectMode: (WirdSelectionMode) -> Unit,
     onStartSurahSelected: (Int) -> Unit,
     onEndSurahSelected: (Int) -> Unit,
@@ -116,7 +114,7 @@ internal fun WirdConfigurationSection(
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Text(
-                text = "📖 تحديد الورد القرآني",
+                text = " تحديد الورد القرآني",
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 15.sp,
                 color = QuranColors.TextPrimary
@@ -386,8 +384,7 @@ internal fun WirdConfigurationSection(
                 dailyAyahCountInput = dailyAyahCountInput,
                 startPage = startPage,
                 endPage = endPage,
-                calculatedPageCount = calculatedPageCount,
-                forecast = forecast
+                calculatedPageCount = calculatedPageCount
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -540,11 +537,19 @@ internal fun WirdLivePreviewBox(
     dailyAyahCountInput: Int,
     startPage: Int,
     endPage: Int,
-    calculatedPageCount: Int,
-    forecast: KhatmaForecast
+    calculatedPageCount: Int
 ) {
-    val isVeryLarge = calculatedPageCount > 20
-    val isModeratelyLarge = calculatedPageCount in 11..20
+    val summary = AlarmUiFormatters.buildWirdSelectionSummary(
+        isAyahModeActive = isAyahModeActive,
+        selectedStartSurah = selectedStartSurah,
+        startAyahInput = startAyahInput,
+        dailyAyahCountInput = dailyAyahCountInput,
+        startPage = startPage,
+        endPage = endPage,
+        calculatedPageCount = calculatedPageCount
+    )
+    val isVeryLarge = summary.isVeryLarge
+    val isModeratelyLarge = summary.isModeratelyLarge
 
     val borderColor = when {
         isVeryLarge -> QuranColors.DangerRed.copy(alpha = 0.7f)
@@ -567,72 +572,26 @@ internal fun WirdLivePreviewBox(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            if (isAyahModeActive) {
-                val sameSurah = QuranStructure.getSurahByNumber(selectedStartSurah)
-                val safeStartAyah = startAyahInput.coerceIn(1, sameSurah.ayahCount)
-                val safeDailyAyah = dailyAyahCountInput.coerceIn(1, sameSurah.ayahCount)
-                val safeEndAyah = QuranStructure.computeEndAyah(selectedStartSurah, safeStartAyah, safeDailyAyah)
-                    ?: safeStartAyah
-                val surahForecast = QuranStructure.calculateSurahWirdForecast(
-                    surahNumber = selectedStartSurah,
-                    startAyah = safeStartAyah,
-                    dailyAyahs = safeDailyAyah
-                )
-                val estimatedTime = AlarmUiFormatters.formatEstimatedReadingTime(
-                    pageCount = calculatedPageCount,
-                    ayahCount = safeDailyAyah,
-                    surahTotalAyahs = sameSurah.ayahCount
-                )
-                val pagesLabel = if (startPage == endPage) {
-                    "صفحة $startPage (صفحة واحدة)"
-                } else {
-                    "ص $startPage-$endPage (${AlarmUiFormatters.formatPagesCount(calculatedPageCount)})"
-                }
-
-                Text(
-                    text = "معاينة الورد: سورة ${sameSurah.nameArabic} • من آية $safeStartAyah إلى آية $safeEndAyah (${AlarmUiFormatters.formatAyahsCount(safeDailyAyah)} • $pagesLabel)",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = QuranColors.TextPrimary,
-                    lineHeight = 19.sp
-                )
-                Text(
-                    text = "⏱ الوقت التقريبي للقراءة: $estimatedTime",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = QuranColors.ActivePillText
-                )
-                Text(
-                    text = surahForecast.forecastSummary,
-                    fontSize = 12.sp,
-                    color = QuranColors.GoldBadgeText,
-                    lineHeight = 18.sp
-                )
-            } else {
-                val rangeSummary = AlarmUiFormatters.formatPageRangeSummary(startPage, endPage)
-                val estimatedTime = AlarmUiFormatters.formatEstimatedReadingTime(calculatedPageCount)
-
-                Text(
-                    text = "معاينة الورد: $rangeSummary",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = QuranColors.TextPrimary,
-                    lineHeight = 19.sp
-                )
-                Text(
-                    text = "📊 إجمالي الورد: ${AlarmUiFormatters.formatPagesCount(calculatedPageCount)} • ⏱ الوقت التقريبي: $estimatedTime",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = QuranColors.ActivePillText,
-                    lineHeight = 18.sp
-                )
-                Text(
-                    text = forecast.forecastSummary,
-                    fontSize = 12.sp,
-                    color = QuranColors.GoldBadgeText,
-                    lineHeight = 18.sp
-                )
-            }
+            Text(
+                text = summary.livePreviewHeadline,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = QuranColors.TextPrimary,
+                lineHeight = 19.sp
+            )
+            Text(
+                text = summary.livePreviewSubline,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = QuranColors.ActivePillText,
+                lineHeight = 18.sp
+            )
+            Text(
+                text = summary.forecastSummary,
+                fontSize = 12.sp,
+                color = QuranColors.GoldBadgeText,
+                lineHeight = 18.sp
+            )
 
             if (isVeryLarge) {
                 Text(

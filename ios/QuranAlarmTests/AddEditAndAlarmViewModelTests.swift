@@ -76,6 +76,16 @@ final class AddEditAndAlarmViewModelTests: XCTestCase {
         XCTAssertEqual(AlarmUiFormatters.normalizeDigitsToASCII("۰۵۶"), "056")
         XCTAssertEqual(normalizeArabicForSearch("١٨"), "18")
         XCTAssertEqual(normalizeArabicForSearch("٢٩٣"), "293")
+
+        let kahf = QuranStructure.getSurahByNumber(18)
+        let baqarah = QuranStructure.getSurahByNumber(2)
+        XCTAssertTrue(matchesSurahSearchQuery(kahf, rawQuery: "سورة الكهف"))
+        XCTAssertTrue(matchesSurahSearchQuery(kahf, rawQuery: "سورة كهف"))
+        XCTAssertTrue(matchesSurahSearchQuery(baqarah, rawQuery: "سوره البقره"))
+        XCTAssertTrue(matchesSurahSearchQuery(kahf, rawQuery: "سورة ١٨"))
+
+        let lowVolStatus = IOSDeviceReadinessStatus(isOutputVolumeLow: true)
+        XCTAssertTrue(lowVolStatus.needsAttention, "Low volume must trigger device readiness attention")
     }
 
     func testAlarmViewModelLifecycleAndSmartAudioManagerState() {

@@ -7,6 +7,18 @@ import java.util.Calendar
 import java.util.Locale
 import kotlin.math.ceil
 
+data class WirdSelectionSummary(
+    val rangeText: String,
+    val livePreviewHeadline: String,
+    val livePreviewSubline: String,
+    val forecastSummary: String,
+    val estimatedTime: String,
+    val pageCount: Int
+) {
+    val isVeryLarge: Boolean get() = pageCount > 20
+    val isModeratelyLarge: Boolean get() = pageCount in 11..20
+}
+
 /**
  * Pure formatters for Alarm UI presentation in Arabic.
  */
@@ -286,5 +298,107 @@ object AlarmUiFormatters {
         val hour = cal.get(Calendar.HOUR_OF_DAY)
         val minute = cal.get(Calendar.MINUTE)
         return String.format(Locale.US, "%02d:%02d", hour, minute)
+    }
+
+    fun computeNextAlarmCountdown(
+        alarms: List<AlarmItem>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): String {
+        val nextEntry = alarms
+            .filter { it.isEnabled }
+            .map { it to it.getEffectiveNextTriggerMillis(nowMillis) }
+            .minByOrNull { it.second }
+            ?: return "لا توجد منبهات نشطة"
+
+        val (alarm, nextTrigger) = nextEntry
+        val targetDayName = if (alarm.repeatDays.size in 1..6) {
+            val targetCal = Calendar.getInstance().apply { timeInMillis = nextTrigger }
+            getDayName(targetCal.get(Calendar.DAY_OF_WEEK))
+        } else {
+            null
+        }
+        return formatNextAlarmCountdown(
+            triggerMillis = nextTrigger,
+            fromMillis = nowMillis,
+            targetDayName = targetDayName
+        )
+    }
+
+    fun formatDraftTriggerCountdown(
+        hour12: Int,
+        minute: Int,
+        isAm: Boolean,
+        repeatDays: Set<Int>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): String {
+        val current24 = toHour24(hour12, isAm)
+        val previewAlarm = AlarmItem(id = 0, hour = current24, minute = minute, repeatDays = repeatDays)
+        val trigger = previewAlarm.getNextTriggerMillis(nowMillis)
+        val dayName = if (repeatDays.size in 1..6) {
+            val targetCal = Calendar.getInstance().apply { timeInMillis = trigger }
+            getDayName(targetCal.get(Calendar.DAY_OF_WEEK))
+        } else {
+            null
+        }
+        return "⏰ " + formatNextAlarmCountdown(
+            triggerMillis = trigger,
+            fromMillis = nowMillis,
+            targetDayName = dayName
+        )
+    }
+
+    fun buildWirdSelectionSummary(
+        isAyahModeActive: Boolean,
+        selectedStartSurah: Int,
+        startAyahInput: Int,
+        dailyAyahCountInput: Int,
+        startPage: Int,
+        endPage: Int,
+        calculatedPageCount: Int
+    ): WirdSelectionSummary {
+        val safeCount = calculatedPageCount.coerceAtLeast(1)
+        if (isAyahModeActive) {
+            val sameSurah = QuranStructure.getSurahByNumber(selectedStartSurah)
+            val safeStartAyah = startAyahInput.coerceIn(1, sameSurah.ayahCount)
+            val safeDailyAyah = dailyAyahCountInput.coerceIn(1, sameSurah.ayahCount)
+            val safeEndAyah = QuranStructure.computeEndAyah(selectedStartSurah, safeStartAyah, safeDailyAyah)
+                ?: safeStartAyah
+            val surahForecast = QuranStructure.calculateSurahWirdForecast(
+                surahNumber = selectedStartSurah,
+                startAyah = safeStartAyah,
+                dailyAyahs = safeDailyAyah
+            )
+            val estimatedTime = formatEstimatedReadingTime(
+                pageCount = safeCount,
+                ayahCount = safeDailyAyah,
+                surahTotalAyahs = sameSurah.ayahCount
+            )
+            val pagesLabel = if (startPage == endPage) {
+                "صفحة $startPage (صفحة واحدة)"
+            } else {
+                "ص $startPage-$endPage (${formatPagesCount(safeCount)})"
+            }
+            val rangeText = "سورة ${sameSurah.nameArabic} • من آية $safeStartAyah إلى آية $safeEndAyah (${formatAyahsCount(safeDailyAyah)})"
+            return WirdSelectionSummary(
+                rangeText = rangeText,
+                livePreviewHeadline = "معاينة الورد: سورة ${sameSurah.nameArabic} • من آية $safeStartAyah إلى آية $safeEndAyah (${formatAyahsCount(safeDailyAyah)} • $pagesLabel)",
+                livePreviewSubline = "⏱ الوقت التقريبي للقراءة: $estimatedTime",
+                forecastSummary = surahForecast.forecastSummary,
+                estimatedTime = estimatedTime,
+                pageCount = safeCount
+            )
+        }
+
+        val rangeSummary = formatPageRangeSummary(startPage, endPage)
+        val estimatedTime = formatEstimatedReadingTime(safeCount)
+        val khatmaForecast = QuranStructure.calculateKhatmaForecast(startPage, safeCount)
+        return WirdSelectionSummary(
+            rangeText = rangeSummary,
+            livePreviewHeadline = "معاينة الورد: $rangeSummary",
+            livePreviewSubline = "إجمالي الورد: ${formatPagesCount(safeCount)} • ⏱ الوقت التقريبي: $estimatedTime",
+            forecastSummary = khatmaForecast.forecastSummary,
+            estimatedTime = estimatedTime,
+            pageCount = safeCount
+        )
     }
 }

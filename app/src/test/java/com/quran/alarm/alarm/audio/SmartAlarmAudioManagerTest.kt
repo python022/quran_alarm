@@ -48,13 +48,12 @@ class SmartAlarmAudioManagerTest {
         assertNotNull(eidUri)
         assertTrue(eidUri.toString().startsWith("android.resource://${context.packageName}/"))
 
-        val calmUri = audioManager.resolveSoundUri(AlarmSoundPresets.URI_CALM_TONE)
-        assertNotNull(calmUri)
-        assertTrue(calmUri.toString().startsWith("android.resource://${context.packageName}/"))
-
         val quranUri = audioManager.resolveSoundUri(AlarmSoundPresets.URI_QURAN_ALERT)
         assertNotNull(quranUri)
         assertTrue(quranUri.toString().startsWith("android.resource://${context.packageName}/"))
+
+        // Legacy removed calm_tone falls back cleanly to system default
+        assertNotNull(AlarmSoundPresets.resolveUri(context, "builtin://calm_tone"))
     }
 
     @Test
@@ -130,7 +129,7 @@ class SmartAlarmAudioManagerTest {
         sysAudio.setStreamVolume(android.media.AudioManager.STREAM_ALARM, 2, 0)
 
         audioManager.previewSound(
-            soundUriString = AlarmSoundPresets.URI_CALM_TONE,
+            soundUriString = AlarmSoundPresets.URI_QURAN_ALERT,
             volumeLevel = 50,
             durationMs = 500L
         )
