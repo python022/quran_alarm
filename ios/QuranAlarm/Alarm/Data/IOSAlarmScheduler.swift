@@ -11,24 +11,69 @@ public protocol UserNotificationCentering: AnyObject {
 
 extension UNUserNotificationCenter: UserNotificationCentering {}
 
+public struct ScheduleBudgetReport: Equatable {
+    public let totalEnabledAlarms: Int
+    public let scheduledAlarmIds: Set<Int>
+    public let singleOccurrenceFallbackAlarmIds: Set<Int>
+    public let unscheduledAlarmIds: Set<Int>
+    public let usedSlots: Int
+    public let maxBudget: Int
+
+    public init(
+        totalEnabledAlarms: Int = 0,
+        scheduledAlarmIds: Set<Int> = [],
+        singleOccurrenceFallbackAlarmIds: Set<Int> = [],
+        unscheduledAlarmIds: Set<Int> = [],
+        usedSlots: Int = 0,
+        maxBudget: Int = IOSAlarmSchedulerImpl.maxNotificationBudget
+    ) {
+        self.totalEnabledAlarms = totalEnabledAlarms
+        self.scheduledAlarmIds = scheduledAlarmIds
+        self.singleOccurrenceFallbackAlarmIds = singleOccurrenceFallbackAlarmIds
+        self.unscheduledAlarmIds = unscheduledAlarmIds
+        self.usedSlots = usedSlots
+        self.maxBudget = maxBudget
+    }
+
+    public var hasUnscheduledAlarms: Bool {
+        !unscheduledAlarmIds.isEmpty
+    }
+}
+
 public protocol AlarmScheduler {
     func schedule(_ alarm: AlarmItem)
     func scheduleSnooze(_ alarm: AlarmItem, triggerMillis: Int64)
     func cancel(alarmId: Int)
     func cancelFollowUps(alarmId: Int)
     func rescheduleAll(_ alarms: [AlarmItem])
+    func scheduleSessionEscapeReminders(_ alarm: AlarmItem, isReadingStage: Bool)
+    func cancelSessionEscapeReminders(alarmId: Int)
+    var lastBudgetReport: ScheduleBudgetReport { get }
+}
+
+public extension AlarmScheduler {
+    func scheduleSessionEscapeReminders(_ alarm: AlarmItem) {
+        scheduleSessionEscapeReminders(alarm, isReadingStage: false)
+    }
+    func scheduleSessionEscapeReminders(_ alarm: AlarmItem, isReadingStage: Bool) {}
+    func cancelSessionEscapeReminders(alarmId: Int) {}
+    var lastBudgetReport: ScheduleBudgetReport { ScheduleBudgetReport() }
 }
 
 /// iOS UNUserNotificationCenter alarm scheduler using Time-Sensitive notifications,
-/// deterministic synchronous cancellation, snooze-safe repeating preservation, and a strict <= 60 request budget.
+/// deterministic synchronous cancellation, snooze-safe repeating preservation, multi-day post-window
+/// follow-up continuity, session escape reminders, and a strict <= 60 primary/follow-up request budget.
 public final class IOSAlarmSchedulerImpl: AlarmScheduler {
     public static let categoryIdentifier = "QURAN_ALARM_CATEGORY"
     public static let actionStartWirdIdentifier = "START_WIRD_ACTION"
     public static let actionSnoozeIdentifier = "SNOOZE_ACTION"
-    /// Apple caps pending local notifications at 64 per app; reserve 4 headroom slots.
+    /// Apple caps pending local notifications at 64 per app; reserve 4 headroom slots for active session escape reminders.
     public static let maxNotificationBudget = 60
     public static let followUpOffsetsSeconds = [30, 60, 90]
+    public static let escapeReminderOffsetsSeconds = [5, 25, 50, 80]
+    public static let readingEscapeReminderOffsetsSeconds = [30, 90]
     public static let postTriggerWindowMillis: Int64 = 95_000
+    public static let postWindowBridgeOccurrences = 7
 
     private let center: UserNotificationCentering
     private let isUITestMode: Bool
@@ -36,10 +81,18 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
     private let nowProvider: () -> Date
     private let lock = NSLock()
     private var knownScheduledAlarmIds = Set<Int>()
+    private var _lastBudgetReport = ScheduleBudgetReport()
+    private var postWindowUpgradeWorkItem: DispatchWorkItem?
+
+    public var lastBudgetReport: ScheduleBudgetReport {
+        lock.lock()
+        defer { lock.unlock() }
+        return _lastBudgetReport
+    }
 
     public init(
         center: UserNotificationCentering = UNUserNotificationCenter.current(),
-        isUITestMode: Bool = ProcessInfo.processInfo.arguments.contains("-UITestMode"),
+        isUITestMode: Bool = UITestLaunchFlags.isUITestMode,
         activeAlarmsProvider: (() -> [AlarmItem])? = nil,
         nowProvider: @escaping () -> Date = { Date() }
     ) {
@@ -49,23 +102,36 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
         self.nowProvider = nowProvider
     }
 
+    deinit {
+        postWindowUpgradeWorkItem?.cancel()
+    }
+
     public static func notificationIdentifier(alarmId: Int, tag: String) -> String {
         "quran_alarm_\(alarmId)_\(tag)"
     }
 
+    public static func escapeIdentifiers(for alarmId: Int) -> [String] {
+        (1...escapeReminderOffsetsSeconds.count).map {
+            notificationIdentifier(alarmId: alarmId, tag: "escape_\($0)")
+        }
+    }
+
     public static func followUpIdentifiers(for alarmId: Int) -> [String] {
         var tags: [String] = []
-        tags.reserveCapacity(30)
+        tags.reserveCapacity(60)
         for index in 1...3 {
             tags.append("oneshot_\(index)")
             tags.append("snooze_\(index)")
             tags.append("repeat_daily_f\(index)")
             tags.append("repeat_next_\(index)")
+            for occ in 2...postWindowBridgeOccurrences {
+                tags.append("repeat_upcoming_\(occ)_f\(index)")
+            }
             for weekday in 1...7 {
                 tags.append("repeat_d\(weekday)_f\(index)")
             }
         }
-        return tags.map { notificationIdentifier(alarmId: alarmId, tag: $0) }
+        return tags.map { notificationIdentifier(alarmId: alarmId, tag: $0) } + escapeIdentifiers(for: alarmId)
     }
 
     public static func allIdentifiers(for alarmId: Int) -> [String] {
@@ -103,7 +169,7 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
     }
 
     public func requestAuthorizationIfNeeded(completion: ((Bool) -> Void)? = nil) {
-        guard !isUITestMode else {
+        if isUITestMode || UITestLaunchFlags.skipSystemPrompts {
             completion?(true)
             return
         }
@@ -154,6 +220,30 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
         center.removeDeliveredNotifications(withIdentifiers: Self.allIdentifiers(for: alarmId))
     }
 
+    public func scheduleSessionEscapeReminders(_ alarm: AlarmItem, isReadingStage: Bool = false) {
+        guard !isUITestMode, alarm.id >= 0 else { return }
+        cancelSessionEscapeReminders(alarmId: alarm.id)
+
+        let offsets = isReadingStage ? Self.readingEscapeReminderOffsetsSeconds : Self.escapeReminderOffsetsSeconds
+        for (idx, offset) in offsets.enumerated() {
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: TimeInterval(max(1, offset)), repeats: false)
+            let content = buildContent(
+                for: alarm,
+                followUpIndex: idx + 1,
+                overrideBody: "لم يكتمل الورد القرآني بعد — ارجع للتطبيق لإتمام القراءة وإيقاف المنبه"
+            )
+            let id = Self.notificationIdentifier(alarmId: alarm.id, tag: "escape_\(idx + 1)")
+            center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger), withCompletionHandler: nil)
+        }
+    }
+
+    public func cancelSessionEscapeReminders(alarmId: Int) {
+        guard !isUITestMode, alarmId >= 0 else { return }
+        let ids = Self.escapeIdentifiers(for: alarmId)
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+        center.removeDeliveredNotifications(withIdentifiers: ids)
+    }
+
     public func rescheduleAll(_ alarms: [AlarmItem]) {
         rescheduleAllInternal(alarms, snoozeOverrides: [:])
     }
@@ -162,6 +252,8 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
         guard !isUITestMode else { return }
 
         lock.lock()
+        postWindowUpgradeWorkItem?.cancel()
+        postWindowUpgradeWorkItem = nil
         var idsToClear = knownScheduledAlarmIds
         for alarm in alarms {
             idsToClear.insert(alarm.id)
@@ -178,7 +270,12 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
         }
 
         let enabled = alarms.filter(\.isEnabled)
-        guard !enabled.isEmpty else { return }
+        guard !enabled.isEmpty else {
+            lock.lock()
+            _lastBudgetReport = ScheduleBudgetReport(totalEnabledAlarms: 0)
+            lock.unlock()
+            return
+        }
         applyBudgetedSchedule(alarms: enabled, snoozeOverrides: snoozeOverrides)
     }
 
@@ -201,9 +298,22 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
         lock.unlock()
 
         var remainingBudget = Self.maxNotificationBudget
-        var plannedFollowUpsByAlarm: [(alarm: AlarmItem, tiers: [[UNNotificationRequest]])] = []
+        var scheduledIds = Set<Int>()
+        var singleFallbackIds = Set<Int>()
+        var unscheduledIds = Set<Int>()
 
-        // Pass 1: Schedule every alarm's primary trigger(s) and snooze primary trigger first.
+        struct PlannedFollowUpPlan {
+            let alarm: AlarmItem
+            let tiers: [[UNNotificationRequest]]
+            let compactNextTiers: [UNNotificationRequest?]
+            let bridgeRequests: [UNNotificationRequest]
+            let postWindowUpgradeDelayMs: Int64?
+        }
+
+        var plannedFollowUps: [PlannedFollowUpPlan] = []
+
+        // Pass 1: Schedule every alarm's primary trigger(s); if a multi-day alarm exceeds remaining budget,
+        // fall back to a guaranteed 1-slot next-occurrence trigger so up to 60 alarms always fire.
         for alarm in sorted {
             let snoozeMillis = snoozeOverrides[alarm.id] ?? alarm.snoozeTriggerMillis
             let hasActiveSnooze = snoozeMillis.map { $0 > nowMillis } ?? false
@@ -213,35 +323,103 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
                 nowMillis: nowMillis,
                 calendar: cal
             )
-            for request in primaries {
-                guard remainingBudget > 0 else { break }
-                center.add(request, withCompletionHandler: nil)
+
+            if primaries.isEmpty {
+                scheduledIds.insert(alarm.id)
+            } else if primaries.count <= remainingBudget {
+                for request in primaries {
+                    center.add(request, withCompletionHandler: nil)
+                }
+                remainingBudget -= primaries.count
+                scheduledIds.insert(alarm.id)
+            } else if remainingBudget >= 1 {
+                let nextEffectiveMillis = hasActiveSnooze
+                    ? (snoozeMillis ?? alarm.getEffectiveNextTriggerMillis(fromMillis: nowMillis))
+                    : alarm.getNextTriggerMillis(fromMillis: nowMillis)
+                let tag = hasActiveSnooze ? "snooze_0" : "oneshot_0"
+                let fallbackRequest = makeOneShotRequest(
+                    alarm: alarm,
+                    triggerMillis: nextEffectiveMillis,
+                    tag: tag,
+                    followUpIndex: 0,
+                    calendar: cal
+                )
+                center.add(fallbackRequest, withCompletionHandler: nil)
                 remainingBudget -= 1
+                scheduledIds.insert(alarm.id)
+                singleFallbackIds.insert(alarm.id)
+            } else {
+                unscheduledIds.insert(alarm.id)
+                continue
             }
 
-            let tiers = buildFollowUpTiers(
+            let plan = buildFollowUpPlan(
                 for: alarm,
                 snoozeMillis: hasActiveSnooze ? snoozeMillis : nil,
                 nowDate: nowDate,
                 nowMillis: nowMillis,
                 calendar: cal
             )
-            plannedFollowUpsByAlarm.append((alarm, tiers))
+            plannedFollowUps.append(plan)
         }
 
         // Pass 2: Distribute follow-up reminders (+30s, then +60s, then +90s) within remaining budget.
+        // If full weekly follow-ups for a multi-day alarm don't fit, fall back to a 1-slot next-occurrence follow-up.
         for tierIdx in 0..<Self.followUpOffsetsSeconds.count {
             guard remainingBudget > 0 else { break }
-            for entry in plannedFollowUpsByAlarm {
-                guard tierIdx < entry.tiers.count else { continue }
-                let tierRequests = entry.tiers[tierIdx]
-                guard !tierRequests.isEmpty, tierRequests.count <= remainingBudget else { continue }
-                for request in tierRequests {
-                    center.add(request, withCompletionHandler: nil)
+            for plan in plannedFollowUps {
+                guard tierIdx < plan.tiers.count else { continue }
+                let tierRequests = plan.tiers[tierIdx]
+                if !tierRequests.isEmpty, tierRequests.count <= remainingBudget {
+                    for request in tierRequests {
+                        center.add(request, withCompletionHandler: nil)
+                    }
+                    remainingBudget -= tierRequests.count
+                } else if tierIdx < plan.compactNextTiers.count,
+                          let compactReq = plan.compactNextTiers[tierIdx],
+                          remainingBudget >= 1 {
+                    center.add(compactReq, withCompletionHandler: nil)
+                    remainingBudget -= 1
                 }
-                remainingBudget -= tierRequests.count
             }
         }
+
+        // Pass 3: For repeating alarms scheduled during the 95s post-trigger window, fill multi-day bridge
+        // occurrences (Day 3..Day 8) with any spare budget so follow-ups never vanish even if the app isn't reopened.
+        for plan in plannedFollowUps where !plan.bridgeRequests.isEmpty {
+            for request in plan.bridgeRequests {
+                guard remainingBudget > 0 else { break }
+                center.add(request, withCompletionHandler: nil)
+                remainingBudget -= 1
+            }
+        }
+
+        let usedSlots = Self.maxNotificationBudget - remainingBudget
+        let maxUpgradeDelayMs = plannedFollowUps.compactMap(\.postWindowUpgradeDelayMs).max()
+
+        lock.lock()
+        _lastBudgetReport = ScheduleBudgetReport(
+            totalEnabledAlarms: sorted.count,
+            scheduledAlarmIds: scheduledIds,
+            singleOccurrenceFallbackAlarmIds: singleFallbackIds,
+            unscheduledAlarmIds: unscheduledIds,
+            usedSlots: usedSlots,
+            maxBudget: Self.maxNotificationBudget
+        )
+        if let delayMs = maxUpgradeDelayMs, let provider = activeAlarmsProvider {
+            postWindowUpgradeWorkItem?.cancel()
+            let workItem = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                let latest = provider()
+                self.rescheduleAll(latest)
+            }
+            postWindowUpgradeWorkItem = workItem
+            DispatchQueue.main.asyncAfter(
+                deadline: .now() + .milliseconds(Int(min(max(delayMs + 500, 1_000), 120_000))),
+                execute: workItem
+            )
+        }
+        lock.unlock()
     }
 
     private func buildPrimaryRequests(
@@ -305,21 +483,39 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
         return requests
     }
 
-    private func buildFollowUpTiers(
+    private func buildFollowUpPlan(
         for alarm: AlarmItem,
         snoozeMillis: Int64?,
         nowDate: Date,
         nowMillis: Int64,
         calendar: Calendar
-    ) -> [[UNNotificationRequest]] {
+    ) -> (
+        alarm: AlarmItem,
+        tiers: [[UNNotificationRequest]],
+        compactNextTiers: [UNNotificationRequest?],
+        bridgeRequests: [UNNotificationRequest],
+        postWindowUpgradeDelayMs: Int64?
+    ) {
         var tiers: [[UNNotificationRequest]] = [[], [], []]
-        let inPostTriggerWindow = isWithinPostTriggerWindow(alarm: alarm, nowDate: nowDate, nowMillis: nowMillis, calendar: calendar)
+        var compactNextTiers: [UNNotificationRequest?] = [nil, nil, nil]
+        var bridgeRequests: [UNNotificationRequest] = []
+        var maxRemainingWindowMs: Int64? = nil
+
+        let todayBaseMillis = todayMatchingTriggerBaseMillis(alarm: alarm, nowDate: nowDate, calendar: calendar)
+        let inPostTriggerWindow: Bool = {
+            guard let base = todayBaseMillis else { return false }
+            let delta = nowMillis - base
+            return delta >= 0 && delta < Self.postTriggerWindowMillis
+        }()
+
         let oneShotBaseMillis: Int64? = (alarm.repeatDays.isEmpty && !alarm.isOneShotExpired(nowMillis: nowMillis))
             ? alarm.getNextTriggerMillis(fromMillis: nowMillis)
             : nil
-        let nextRepeatingMillis: Int64? = (!alarm.repeatDays.isEmpty && inPostTriggerWindow)
-            ? alarm.copyWith(explicitTriggerMillis: .some(nil), snoozeTriggerMillis: .some(nil)).getNextTriggerMillis(fromMillis: nowMillis)
-            : nil
+
+        let cleanRepeating = alarm.copyWith(explicitTriggerMillis: .some(nil), snoozeTriggerMillis: .some(nil))
+        let upcomingRepeatingBases: [Int64] = !alarm.repeatDays.isEmpty
+            ? computeUpcomingRepeatingTriggers(alarm: cleanRepeating, fromMillis: nowMillis, count: Self.postWindowBridgeOccurrences)
+            : []
 
         for (idx, offset) in Self.followUpOffsetsSeconds.enumerated() {
             let followUpIndex = idx + 1
@@ -348,16 +544,51 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
                     )
                 )
             } else if !alarm.repeatDays.isEmpty {
-                if let nextRepeatingMillis {
+                // Only defer to non-repeating bridge if this specific follow-up offset has NOT yet passed today!
+                let offsetStillPendingToday: Bool = {
+                    guard inPostTriggerWindow, let base = todayBaseMillis else { return false }
+                    let todayOffsetMillis = base + Int64(offset) * 1000
+                    return todayOffsetMillis > nowMillis
+                }()
+
+                if let firstUpcoming = upcomingRepeatingBases.first {
+                    compactNextTiers[idx] = makeOneShotRequest(
+                        alarm: alarm,
+                        triggerMillis: firstUpcoming + Int64(offset) * 1000,
+                        tag: "repeat_next_\(followUpIndex)",
+                        followUpIndex: followUpIndex,
+                        calendar: calendar
+                    )
+                }
+
+                if offsetStillPendingToday, let firstUpcoming = upcomingRepeatingBases.first {
+                    if let base = todayBaseMillis {
+                        let rem = (base + Self.postTriggerWindowMillis) - nowMillis
+                        maxRemainingWindowMs = max(maxRemainingWindowMs ?? 0, rem)
+                    }
                     tierRequests.append(
                         makeOneShotRequest(
                             alarm: alarm,
-                            triggerMillis: nextRepeatingMillis + Int64(offset) * 1000,
+                            triggerMillis: firstUpcoming + Int64(offset) * 1000,
                             tag: "repeat_next_\(followUpIndex)",
                             followUpIndex: followUpIndex,
                             calendar: calendar
                         )
                     )
+                    if upcomingRepeatingBases.count > 1 {
+                        for occIdx in 1..<upcomingRepeatingBases.count {
+                            let occNumber = occIdx + 1
+                            bridgeRequests.append(
+                                makeOneShotRequest(
+                                    alarm: alarm,
+                                    triggerMillis: upcomingRepeatingBases[occIdx] + Int64(offset) * 1000,
+                                    tag: "repeat_upcoming_\(occNumber)_f\(followUpIndex)",
+                                    followUpIndex: followUpIndex,
+                                    calendar: calendar
+                                )
+                            )
+                        }
+                    }
                 } else if alarm.repeatDays.count == 7 {
                     let comps = shiftedClockComponents(
                         weekday: nil,
@@ -390,19 +621,32 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
             tiers[idx] = tierRequests
         }
 
-        return tiers
+        return (alarm, tiers, compactNextTiers, bridgeRequests, maxRemainingWindowMs)
     }
 
-    private func isWithinPostTriggerWindow(
+    private func computeUpcomingRepeatingTriggers(alarm: AlarmItem, fromMillis: Int64, count: Int) -> [Int64] {
+        guard !alarm.repeatDays.isEmpty, count > 0 else { return [] }
+        var results: [Int64] = []
+        results.reserveCapacity(count)
+        var cursor = fromMillis
+        for _ in 0..<count {
+            let next = alarm.getNextTriggerMillis(fromMillis: cursor)
+            guard next > cursor else { break }
+            results.append(next)
+            cursor = next + 1_000
+        }
+        return results
+    }
+
+    private func todayMatchingTriggerBaseMillis(
         alarm: AlarmItem,
         nowDate: Date,
-        nowMillis: Int64,
         calendar: Calendar
-    ) -> Bool {
-        guard !alarm.repeatDays.isEmpty else { return false }
+    ) -> Int64? {
+        guard !alarm.repeatDays.isEmpty else { return nil }
         let nowComps = calendar.dateComponents([.year, .month, .day, .weekday], from: nowDate)
         guard let weekday = nowComps.weekday, alarm.repeatDays.contains(weekday) else {
-            return false
+            return nil
         }
         var baseComps = DateComponents()
         baseComps.year = nowComps.year
@@ -411,10 +655,8 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
         baseComps.hour = alarm.hour
         baseComps.minute = alarm.minute
         baseComps.second = 0
-        guard let todayBase = calendar.date(from: baseComps) else { return false }
-        let todayBaseMillis = Int64((todayBase.timeIntervalSince1970 * 1000.0).rounded())
-        let delta = nowMillis - todayBaseMillis
-        return delta >= 0 && delta < Self.postTriggerWindowMillis
+        guard let todayBase = calendar.date(from: baseComps) else { return nil }
+        return Int64((todayBase.timeIntervalSince1970 * 1000.0).rounded())
     }
 
     private func shiftedClockComponents(
@@ -466,12 +708,20 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
         return UNNotificationRequest(identifier: id, content: content, trigger: trigger)
     }
 
-    private func buildContent(for alarm: AlarmItem, followUpIndex: Int) -> UNMutableNotificationContent {
+    private func buildContent(
+        for alarm: AlarmItem,
+        followUpIndex: Int,
+        overrideBody: String? = nil
+    ) -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
         content.title = alarm.label.isEmpty ? "منبه القرآن الكريم" : alarm.label
-        content.body = followUpIndex == 0
-            ? "حان موعد الورد القرآني: \(AlarmUiFormatters.formatWirdCardSummary(alarm))"
-            : "تذكير بإكمال الورد القرآني: \(AlarmUiFormatters.formatWirdCardSummary(alarm))"
+        if let overrideBody {
+            content.body = overrideBody
+        } else {
+            content.body = followUpIndex == 0
+                ? "حان موعد الورد القرآني: \(AlarmUiFormatters.formatWirdCardSummary(alarm))"
+                : "تذكير بإكمال الورد القرآني: \(AlarmUiFormatters.formatWirdCardSummary(alarm))"
+        }
         content.sound = AlarmSoundPresets.notificationSound(for: alarm.soundUri)
         content.categoryIdentifier = Self.categoryIdentifier
         content.interruptionLevel = .timeSensitive

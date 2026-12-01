@@ -26,19 +26,21 @@ object AlarmSoundPresets {
     const val URI_DEFAULT = "default_alarm"
     const val URI_ADHAN_FAJR = "builtin://adhan_fajr"
     const val URI_EID_TAKBEER = "builtin://eid_takbeer"
-    const val URI_CALM_TONE = "builtin://calm_tone"
     const val URI_QURAN_ALERT = "builtin://quran_alert"
+    private const val LEGACY_REMOVED_CALM_TONE = "builtin://calm_tone"
 
     val PRESET_OPTIONS: List<AlarmSoundOption> = listOf(
         AlarmSoundOption(title = "النغمة الافتراضية", uriString = null),
         AlarmSoundOption(title = "أذان الفجر", uriString = URI_ADHAN_FAJR),
         AlarmSoundOption(title = "تكبيرات العيد", uriString = URI_EID_TAKBEER),
-        AlarmSoundOption(title = "نغمة هادئة", uriString = URI_CALM_TONE),
         AlarmSoundOption(title = "تنبيه قرآني", uriString = URI_QURAN_ALERT)
     )
 
+    fun isLegacyRemovedPreset(uriString: String?): Boolean =
+        uriString == LEGACY_REMOVED_CALM_TONE
+
     fun getTitleForUri(uriString: String?, defaultTitle: String = "النغمة الافتراضية"): String {
-        if (uriString.isNullOrBlank() || uriString == URI_DEFAULT) {
+        if (uriString.isNullOrBlank() || uriString == URI_DEFAULT || isLegacyRemovedPreset(uriString)) {
             return "النغمة الافتراضية"
         }
         val preset = PRESET_OPTIONS.firstOrNull { it.uriString == uriString }
@@ -53,7 +55,6 @@ object AlarmSoundPresets {
     fun getRawResId(uriString: String?): Int? = when (uriString) {
         URI_ADHAN_FAJR -> R.raw.adhan_fajr
         URI_EID_TAKBEER -> R.raw.eid_takbeer
-        URI_CALM_TONE -> R.raw.calm_tone
         URI_QURAN_ALERT -> R.raw.quran_alert
         else -> null
     }
@@ -64,7 +65,7 @@ object AlarmSoundPresets {
      * Rejects network URIs (http, https, ftp, etc.) to enforce offline-only playback.
      */
     fun resolveUri(context: Context, uriString: String?): Uri? {
-        if (uriString.isNullOrBlank() || uriString == URI_DEFAULT) {
+        if (uriString.isNullOrBlank() || uriString == URI_DEFAULT || isLegacyRemovedPreset(uriString)) {
             return RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
         }

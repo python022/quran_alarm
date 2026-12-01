@@ -55,13 +55,9 @@ public struct LineRect: Equatable, Hashable {
 public struct AyahPageRange: Equatable {
     public let startPage: Int
     public let endPage: Int
-    public let startLine: Int
-    public let endLine: Int
 
-    public init(startPage: Int, endPage: Int, startLine: Int, endLine: Int) {
+    public init(startPage: Int, endPage: Int) {
         self.startPage = startPage
         self.endPage = endPage
-        self.startLine = startLine
-        self.endLine = endLine
     }
 }

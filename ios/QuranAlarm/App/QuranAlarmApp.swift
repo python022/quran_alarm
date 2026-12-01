@@ -13,15 +13,49 @@ public struct QuranAlarmApp: App {
     public init() {
         QuranTypography.registerFontsIfNeeded()
 
-        let args = ProcessInfo.processInfo.arguments
-        let uiTestMode = args.contains("-UITestMode")
-        let resetState = args.contains("-UITestResetState")
-
         let repo = AlarmRepositoryImpl()
         let sessionStore = AlarmSessionStore()
+
+        let uiTestMode = UITestLaunchFlags.isUITestMode
+        let skipSystemPrompts = UITestLaunchFlags.skipSystemPrompts
+        let resetState = UITestLaunchFlags.resetState
+
         if resetState {
             repo.clearAll()
             sessionStore.clearSession()
+        }
+
+        if UITestLaunchFlags.seedReadingSession {
+            repo.saveAlarm(
+                AlarmItem(
+                    id: 777,
+                    hour: 5,
+                    minute: 0,
+                    isEnabled: true,
+                    isVibrationEnabled: false,
+                    label: "جلسة مستأنفة للاختبار",
+                    targetPage: 1,
+                    startPage: 1,
+                    pageCount: 1,
+                    volumeLevel: 80
+                )
+            )
+            sessionStore.saveSession(
+                PersistedAlarmSession(
+                    active: true,
+                    stage: AlarmSessionStore.stageMushafReading,
+                    alarmId: 777,
+                    label: "جلسة مستأنفة للاختبار",
+                    startPage: 1,
+                    pageCount: 1,
+                    volumeLevel: 80,
+                    isVibrate: false,
+                    soundUri: nil,
+                    wirdSurahNumber: nil,
+                    startAyah: nil,
+                    dailyAyahCount: nil
+                )
+            )
         }
 
         let iosScheduler = IOSAlarmSchedulerImpl(
@@ -39,7 +73,8 @@ public struct QuranAlarmApp: App {
             repository: repo,
             scheduler: activeScheduler,
             sessionStore: sessionStore,
-            isUITestMode: uiTestMode
+            isUITestMode: uiTestMode,
+            disableAudioOutput: uiTestMode || skipSystemPrompts
         )
         coordinator.attachAlarmViewModel(vm)
 
@@ -92,8 +127,7 @@ public struct QuranAlarmApp: App {
                     schedulerForLaunch?.requestAuthorizationIfNeeded { _ in
                         alarmViewModel.refreshDeviceReadiness()
                     }
-                    sessionCoordinator.restoreActiveSessionIfNeeded()
-                    sessionCoordinator.rescheduleAllActiveAlarmsOnTimeChange()
+                    sessionCoordinator.handleAppDidBecomeActive()
                 }
                 alarmViewModel.refreshDeviceReadiness()
             }

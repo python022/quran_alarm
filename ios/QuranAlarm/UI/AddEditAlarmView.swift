@@ -56,11 +56,6 @@ public struct AddEditAlarmView: View {
     }
 
     public var body: some View {
-        let forecast = QuranStructure.calculateKhatmaForecast(
-            startPage: viewModel.startPage,
-            dailyPages: viewModel.calculatedPageCount
-        )
-
         ZStack {
             QuranColors.bgPrimary.ignoresSafeArea()
 
@@ -97,7 +92,6 @@ public struct AddEditAlarmView: View {
                             isAyahModeActive: viewModel.isAyahModeActive,
                             isSequential: viewModel.isSequential,
                             calculatedPageCount: viewModel.calculatedPageCount,
-                            forecast: forecast,
                             onSelectMode: viewModel.syncPagesToMode,
                             onStartSurahSelected: viewModel.selectStartSurah,
                             onEndSurahSelected: viewModel.selectEndSurah,
@@ -287,11 +281,12 @@ public struct AddEditAlarmView: View {
         }
         .onDisappear {
             stopPreview()
-            let keptPath = viewModel.isAlarmSaved ? viewModel.selectedSoundUri.flatMap { URL(string: $0)?.path } : nil
-            for url in viewModel.pendingCopiedURLs where url.path != keptPath {
-                if let uri = url.absoluteString as String? {
-                    CustomSoundStorage.deleteIfUnused(uriString: uri, stillReferenced: false)
-                }
+            let keptPath: String? = viewModel.isAlarmSaved
+                ? viewModel.selectedSoundUri.flatMap { CustomSoundStorage.resolveSafeCustomSoundURL(uriString: $0)?.standardizedFileURL.path }
+                : nil
+            for url in viewModel.pendingCopiedURLs where url.standardizedFileURL.path != keptPath {
+                let uri = CustomSoundStorage.customSoundURI(forFileName: url.lastPathComponent)
+                CustomSoundStorage.deleteIfUnused(uriString: uri, stillReferenced: false)
             }
         }
     }
@@ -339,20 +334,7 @@ public struct AddEditAlarmView: View {
     }
 
     private var countdownText: some View {
-        let current24 = AlarmUiFormatters.toHour24(hour12: viewModel.hour12, isAm: viewModel.isAm)
-        let previewAlarm = AlarmItem(id: 0, hour: current24, minute: viewModel.minute, repeatDays: viewModel.repeatDays)
-        let trigger = previewAlarm.getNextTriggerMillis()
-        let dayName: String? = (1...6).contains(viewModel.repeatDays.count)
-            ? AlarmUiFormatters.getDayName(
-                AlarmItem.gregorianCalendar().component(.weekday, from: Date(timeIntervalSince1970: Double(trigger) / 1000.0))
-            )
-            : nil
-        let text = "⏰ " + AlarmUiFormatters.formatNextAlarmCountdown(
-            triggerMillis: trigger,
-            targetDayName: dayName
-        )
-
-        return Text(text)
+        Text(viewModel.draftCountdownText)
             .font(QuranTypography.cairo(13, weight: .medium))
             .foregroundColor(QuranColors.activePillText)
             .multilineTextAlignment(.center)
@@ -406,34 +388,12 @@ public struct AddEditAlarmView: View {
     }
 
     private var saveConfirmationModal: some View {
-        let count = viewModel.calculatedPageCount
-        let isVeryLarge = count > 20
-        let isModeratelyLarge = (11...20).contains(count)
-        let rangeText: String = {
-            if viewModel.isAyahModeActive {
-                let surah = QuranStructure.getSurahByNumber(viewModel.selectedStartSurah)
-                let safeStart = min(max(viewModel.startAyahInput, 1), surah.ayahCount)
-                let safeDaily = min(max(viewModel.dailyAyahCountInput, 1), surah.ayahCount)
-                let safeEnd = QuranStructure.computeEndAyah(
-                    surahNumber: viewModel.selectedStartSurah,
-                    startAyah: safeStart,
-                    dailyAyahCount: safeDaily
-                ) ?? safeStart
-                return "سورة \(surah.nameArabic) • من آية \(safeStart) إلى آية \(safeEnd) (\(AlarmUiFormatters.formatAyahsCount(safeDaily)))"
-            }
-            return AlarmUiFormatters.formatPageRangeSummary(startPage: viewModel.startPage, endPage: viewModel.effectiveEndPage)
-        }()
-        let estimatedTime: String = {
-            if viewModel.isAyahModeActive {
-                let surah = QuranStructure.getSurahByNumber(viewModel.selectedStartSurah)
-                return AlarmUiFormatters.formatEstimatedReadingTime(
-                    pageCount: count,
-                    ayahCount: min(max(viewModel.dailyAyahCountInput, 1), surah.ayahCount),
-                    surahTotalAyahs: surah.ayahCount
-                )
-            }
-            return AlarmUiFormatters.formatEstimatedReadingTime(pageCount: count)
-        }()
+        let summary = viewModel.wirdSelectionSummary
+        let count = summary.pageCount
+        let isVeryLarge = summary.isVeryLarge
+        let isModeratelyLarge = summary.isModeratelyLarge
+        let rangeText = summary.rangeText
+        let estimatedTime = summary.estimatedTime
 
         return ZStack {
             Color.black.opacity(0.65).ignoresSafeArea()

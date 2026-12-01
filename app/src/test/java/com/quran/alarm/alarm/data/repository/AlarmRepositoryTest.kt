@@ -59,8 +59,8 @@ class AlarmRepositoryTest {
             id = 202,
             hour = 6,
             minute = 0,
-            soundUri = "builtin://calm_tone",
-            soundTitle = "نغمة هادئة"
+            soundUri = "builtin://quran_alert",
+            soundTitle = "تنبيه قرآني"
         )
         repository.saveAlarm(original)
 

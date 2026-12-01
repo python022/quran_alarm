@@ -219,6 +219,13 @@ public struct AlarmItem: Codable, Identifiable, Equatable {
         let safeLabel = String((trimmedLabel.isEmpty ? "ورد القرآن الكريم" : trimmedLabel).prefix(Self.maxLabelLength))
         let safeTargetPage = min(max(targetPage, 1), QuranStructure.totalPages)
         let safeStartPage = min(max(startPage, 1), QuranStructure.totalPages)
+        let normalizedSoundUri: String? = {
+            if AlarmSoundPresets.isLegacyRemovedPreset(soundUri) {
+                return nil
+            }
+            return CustomSoundStorage.canonicalizeCustomSoundURI(soundUri)
+        }()
+        let normalizedSoundTitle: String? = AlarmSoundPresets.isLegacyRemovedPreset(soundUri) ? nil : soundTitle
         return AlarmItem(
             id: max(id, 0),
             hour: min(max(hour, 0), 23),
@@ -231,11 +238,11 @@ public struct AlarmItem: Codable, Identifiable, Equatable {
             startPage: safeStartPage,
             pageCount: min(max(pageCount, 1), QuranStructure.totalPages),
             volumeLevel: min(max(volumeLevel, 1), 100),
-            soundUri: soundUri,
+            soundUri: normalizedSoundUri,
             explicitTriggerMillis: explicitTriggerMillis,
             snoozeTriggerMillis: snoozeTriggerMillis,
             isSequential: isSequential,
-            soundTitle: soundTitle,
+            soundTitle: normalizedSoundTitle,
             wirdSurahNumber: safeSurah,
             startAyah: maxAyahs.flatMap { maxA in startAyah.map { min(max($0, 1), maxA) } },
             dailyAyahCount: maxAyahs.flatMap { maxA in dailyAyahCount.map { min(max($0, 1), maxA) } }

@@ -251,7 +251,7 @@ fun AlarmListScreen(
             val surahWird = uiState.surahWirdProgress
             if (khatma != null) {
                 WirdProgressCard(
-                    title = "📖 مسيرة ختمة القرآن الكريم",
+                    title = "مسيرة ختمة القرآن الكريم",
                     badgeText = "${khatma.progressPercentage.toInt()}% (صفحة ${khatma.currentStartPage} من 604)",
                     progress = (khatma.progressPercentage / 100f).coerceIn(0f, 1f),
                     summary = khatma.forecastSummary
@@ -259,7 +259,7 @@ fun AlarmListScreen(
                 Spacer(modifier = Modifier.height(12.dp))
             } else if (surahWird != null) {
                 WirdProgressCard(
-                    title = "📖 مسيرة الورد في سورة ${surahWird.surahName}",
+                    title = "مسيرة الورد في سورة ${surahWird.surahName}",
                     badgeText = "${surahWird.progressPercentage.toInt()}% (آية ${surahWird.currentStartAyah} من ${surahWird.totalAyahs})",
                     progress = (surahWird.progressPercentage / 100f).coerceIn(0f, 1f),
                     summary = surahWird.forecastSummary

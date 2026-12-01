@@ -3,6 +3,43 @@ import Foundation
 import UIKit
 import UserNotifications
 
+/// Centralized, `#if DEBUG`-guarded UI test launch flag reader.
+/// In Release builds every flag unconditionally evaluates to `false`, preventing test hooks
+/// from ever activating in production binaries.
+public enum UITestLaunchFlags {
+    public static var isUITestMode: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.arguments.contains("-UITestMode")
+        #else
+        return false
+        #endif
+    }
+
+    public static var skipSystemPrompts: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.arguments.contains("-UITestSkipSystemPrompts")
+        #else
+        return false
+        #endif
+    }
+
+    public static var resetState: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.arguments.contains("-UITestResetState")
+        #else
+        return false
+        #endif
+    }
+
+    public static var seedReadingSession: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.arguments.contains("-UITestSeedReadingSession")
+        #else
+        return false
+        #endif
+    }
+}
+
 public struct IOSDeviceReadinessStatus: Equatable {
     public let isNotificationsAuthorized: Bool
     public let isSoundEnabled: Bool
@@ -12,7 +49,10 @@ public struct IOSDeviceReadinessStatus: Equatable {
     public let authorizationDetermined: Bool
 
     public var needsAttention: Bool {
-        !isNotificationsAuthorized || !isSoundEnabled || (isTimeSensitiveSupported && !isTimeSensitiveEnabled)
+        !isNotificationsAuthorized
+            || !isSoundEnabled
+            || (isTimeSensitiveSupported && !isTimeSensitiveEnabled)
+            || isOutputVolumeLow
     }
 
     public init(
@@ -34,7 +74,7 @@ public struct IOSDeviceReadinessStatus: Equatable {
 
 public enum IOSDeviceReadinessHelper {
     public static func fetchReadinessStatus() async -> IOSDeviceReadinessStatus {
-        if ProcessInfo.processInfo.arguments.contains("-UITestMode") {
+        if UITestLaunchFlags.isUITestMode || UITestLaunchFlags.skipSystemPrompts {
             return IOSDeviceReadinessStatus(
                 isNotificationsAuthorized: true,
                 isSoundEnabled: true,
@@ -45,7 +85,7 @@ public enum IOSDeviceReadinessHelper {
             )
         }
 
-        let outputVolumeLow = AVAudioSession.sharedInstance().outputVolume < 0.2
+        let outputVolumeLow = AVAudioSession.sharedInstance().outputVolume < 0.25
 
         return await withCheckedContinuation { continuation in
             UNUserNotificationCenter.current().getNotificationSettings { settings in

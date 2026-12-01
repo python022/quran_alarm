@@ -242,25 +242,6 @@ class AlarmViewModel(
         }
     }
 
-    private fun computeNextAlarmCountdown(alarms: List<AlarmItem>): String {
-        val now = System.currentTimeMillis()
-        val nextEntry = alarms
-            .filter { it.isEnabled }
-            .map { it to it.getEffectiveNextTriggerMillis(now) }
-            .minByOrNull { it.second }
-            ?: return "لا توجد منبهات نشطة"
-
-        val (alarm, nextTrigger) = nextEntry
-        val targetDayName = if (alarm.repeatDays.size in 1..6) {
-            val targetCal = Calendar.getInstance().apply { timeInMillis = nextTrigger }
-            AlarmUiFormatters.getDayName(targetCal.get(Calendar.DAY_OF_WEEK))
-        } else {
-            null
-        }
-        return AlarmUiFormatters.formatNextAlarmCountdown(
-            triggerMillis = nextTrigger,
-            fromMillis = now,
-            targetDayName = targetDayName
-        )
-    }
+    private fun computeNextAlarmCountdown(alarms: List<AlarmItem>): String =
+        AlarmUiFormatters.computeNextAlarmCountdown(alarms)
 }

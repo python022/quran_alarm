@@ -128,7 +128,7 @@ public struct AlarmAlertView: View {
                     Button {
                         viewModel.startReadingWird()
                     } label: {
-                        Text("📖 بدء قراءة الورد")
+                        Text("بدء قراءة الورد")
                             .font(QuranTypography.cairo(18, weight: .bold))
                             .foregroundColor(QuranColors.ctaText)
                             .frame(maxWidth: .infinity)

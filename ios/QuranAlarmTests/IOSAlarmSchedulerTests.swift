@@ -58,7 +58,6 @@ final class IOSAlarmSchedulerTests: XCTestCase {
         XCTAssertNotNil(center.pendingRequests["quran_alarm_42_oneshot_3"])
         XCTAssertEqual(center.pendingRequests.count, 4)
 
-        // Rescheduling must synchronously clear old ones and retain new requests without race loss
         scheduler.schedule(oneShot)
         XCTAssertNotNil(center.pendingRequests["quran_alarm_42_oneshot_0"])
         XCTAssertEqual(center.pendingRequests.count, 4)
@@ -88,9 +87,8 @@ final class IOSAlarmSchedulerTests: XCTestCase {
         XCTAssertNotNil(center.pendingRequests["quran_alarm_9_repeat_d\(AlarmItem.friday)"])
     }
 
-    func testCancelFollowUpsRemovesFollowUpsWhileKeepingPrimaryRepeatingTriggers() {
+    func testCancelFollowUpsRemovesFollowUpsAndEscapeRemindersWhileKeepingPrimaryRepeatingTriggers() {
         let center = MockUserNotificationCenter()
-        // Outside 95s window: 04:00
         let cal = AlarmItem.gregorianCalendar()
         let now = cal.date(from: DateComponents(year: 2026, month: 11, day: 28, hour: 4, minute: 0, second: 0))!
         let scheduler = IOSAlarmSchedulerImpl(center: center, isUITestMode: false, nowProvider: { now })
@@ -103,22 +101,25 @@ final class IOSAlarmSchedulerTests: XCTestCase {
             isEnabled: true
         )
         scheduler.schedule(dailyAlarm)
+        scheduler.scheduleSessionEscapeReminders(dailyAlarm)
         XCTAssertNotNil(center.pendingRequests["quran_alarm_11_repeat_daily_0"])
         XCTAssertNotNil(center.pendingRequests["quran_alarm_11_repeat_daily_f1"])
+        XCTAssertNotNil(center.pendingRequests["quran_alarm_11_escape_1"])
 
         scheduler.cancelFollowUps(alarmId: 11)
         XCTAssertNotNil(center.pendingRequests["quran_alarm_11_repeat_daily_0"])
         XCTAssertNil(center.pendingRequests["quran_alarm_11_repeat_daily_f1"])
         XCTAssertNil(center.pendingRequests["quran_alarm_11_repeat_daily_f2"])
         XCTAssertNil(center.pendingRequests["quran_alarm_11_repeat_daily_f3"])
+        XCTAssertNil(center.pendingRequests["quran_alarm_11_escape_1"])
         XCTAssertFalse(center.deliveredIdentifiersRemoved.isEmpty)
     }
 
-    func testPostTrigger95SecondWindowSchedulesTomorrowNonRepeatingFollowUps() {
+    func testPostTrigger95SecondWindowPreservesDay2AndDay3PlusFollowUpsAndElapsedOffsetsRepeatImmediately() {
         let center = MockUserNotificationCenter()
         let cal = AlarmItem.gregorianCalendar()
-        // 25 seconds after 05:00 on Saturday Nov 28, 2026
-        let now = cal.date(from: DateComponents(year: 2026, month: 11, day: 28, hour: 5, minute: 0, second: 25))!
+        // 45 seconds after 05:00 on Nov 28, 2026 -> +30s has ALREADY elapsed today, while +60s and +90s are still pending
+        let now = cal.date(from: DateComponents(year: 2026, month: 11, day: 28, hour: 5, minute: 0, second: 45))!
         let scheduler = IOSAlarmSchedulerImpl(center: center, isUITestMode: false, nowProvider: { now })
 
         let dailyAlarm = AlarmItem(
@@ -131,40 +132,70 @@ final class IOSAlarmSchedulerTests: XCTestCase {
         scheduler.schedule(dailyAlarm)
 
         XCTAssertNotNil(center.pendingRequests["quran_alarm_15_repeat_daily_0"])
-        XCTAssertNil(center.pendingRequests["quran_alarm_15_repeat_daily_f1"])
-        let nextFollowUp = center.pendingRequests["quran_alarm_15_repeat_next_1"]
-        XCTAssertNotNil(nextFollowUp)
-        let trigger = nextFollowUp?.trigger as? UNCalendarNotificationTrigger
-        XCTAssertEqual(trigger?.repeats, false)
-        XCTAssertEqual(trigger?.dateComponents.day, 29)
+
+        // +30s already passed at 05:00:30 -> must immediately schedule permanent repeats:true trigger!
+        let f1Repeat = center.pendingRequests["quran_alarm_15_repeat_daily_f1"]?.trigger as? UNCalendarNotificationTrigger
+        XCTAssertEqual(f1Repeat?.repeats, true)
+
+        // +60s is still 15s ahead today -> schedules Day 2 (Nov 29) AND Day 3 (Nov 30) multi-day bridge!
+        let day2Trigger = center.pendingRequests["quran_alarm_15_repeat_next_2"]?.trigger as? UNCalendarNotificationTrigger
+        XCTAssertEqual(day2Trigger?.repeats, false)
+        XCTAssertEqual(day2Trigger?.dateComponents.day, 29)
+
+        let day3Trigger = center.pendingRequests["quran_alarm_15_repeat_upcoming_2_f2"]?.trigger as? UNCalendarNotificationTrigger
+        XCTAssertNotNil(day3Trigger, "Day 3 follow-up must also be scheduled so follow-ups do not vanish on Day 3")
+        XCTAssertEqual(day3Trigger?.repeats, false)
+        XCTAssertEqual(day3Trigger?.dateComponents.day, 30)
     }
 
-    func testRescheduleAllEnforces60NotificationBudgetAcrossManyAlarms() {
+    func testRescheduleAllEnforces60BudgetUsesSingleOccurrenceFallbackAndReportsOverflow() {
         let center = MockUserNotificationCenter()
         let cal = AlarmItem.gregorianCalendar()
         let now = cal.date(from: DateComponents(year: 2026, month: 11, day: 28, hour: 3, minute: 0, second: 0))!
         let scheduler = IOSAlarmSchedulerImpl(center: center, isUITestMode: false, nowProvider: { now })
 
-        var alarms: [AlarmItem] = []
-        // 12 alarms with 5 weekdays each -> 60 primary slots + follow-ups would exceed 64 without budget
-        for idx in 1...12 {
-            alarms.append(
+        // 11 alarms × 6 days = 66 weekly slots -> all 11 alarms must STILL get scheduled via 1-slot fallback!
+        var elevenAlarms: [AlarmItem] = []
+        for idx in 1...11 {
+            elevenAlarms.append(
                 AlarmItem(
                     id: idx,
                     hour: (4 + idx) % 24,
                     minute: 0,
-                    repeatDays: [1, 2, 3, 4, 5],
+                    repeatDays: [1, 2, 3, 4, 5, 6],
                     isEnabled: true
                 )
             )
         }
-        // Plus 2 daily alarms (7 days -> 1 slot each)
-        alarms.append(AlarmItem(id: 99, hour: 5, minute: 15, repeatDays: Set(1...7), isEnabled: true))
-        alarms.append(AlarmItem(id: 100, hour: 21, minute: 0, repeatDays: Set(1...7), isEnabled: true))
-
-        scheduler.rescheduleAll(alarms)
+        scheduler.rescheduleAll(elevenAlarms)
         XCTAssertLessThanOrEqual(center.pendingRequests.count, IOSAlarmSchedulerImpl.maxNotificationBudget)
-        XCTAssertNotNil(center.pendingRequests["quran_alarm_99_repeat_daily_0"])
-        XCTAssertNotNil(center.pendingRequests["quran_alarm_100_repeat_daily_0"])
+        XCTAssertEqual(scheduler.lastBudgetReport.scheduledAlarmIds.count, 11, "All 11 alarms must receive at least next-occurrence triggers")
+        XCTAssertFalse(scheduler.lastBudgetReport.hasUnscheduledAlarms)
+
+        // 62 daily alarms (> 60 max budget) -> reports overflow in lastBudgetReport
+        let sixtyTwoAlarms = (1...62).map { idx in
+            AlarmItem(id: idx, hour: idx % 24, minute: idx % 60, repeatDays: Set(1...7), isEnabled: true)
+        }
+        scheduler.rescheduleAll(sixtyTwoAlarms)
+        XCTAssertEqual(center.pendingRequests.count, IOSAlarmSchedulerImpl.maxNotificationBudget)
+        XCTAssertTrue(scheduler.lastBudgetReport.hasUnscheduledAlarms)
+        XCTAssertEqual(scheduler.lastBudgetReport.unscheduledAlarmIds.count, 2)
+    }
+
+    func testEscapeRemindersUseTimeIntervalTriggersAndSofterReadingCadence() {
+        let center = MockUserNotificationCenter()
+        let scheduler = IOSAlarmSchedulerImpl(center: center, isUITestMode: false)
+        let alarm = AlarmItem(id: 33, hour: 5, minute: 0, isEnabled: true)
+
+        scheduler.scheduleSessionEscapeReminders(alarm, isReadingStage: false)
+        XCTAssertEqual(center.pendingRequests.count, IOSAlarmSchedulerImpl.escapeReminderOffsetsSeconds.count)
+        let firstRingingTrigger = center.pendingRequests["quran_alarm_33_escape_1"]?.trigger as? UNTimeIntervalNotificationTrigger
+        XCTAssertNotNil(firstRingingTrigger, "Escape reminders must use UNTimeIntervalNotificationTrigger for DST/clock safety")
+        XCTAssertEqual(firstRingingTrigger?.timeInterval, TimeInterval(IOSAlarmSchedulerImpl.escapeReminderOffsetsSeconds[0]))
+
+        scheduler.scheduleSessionEscapeReminders(alarm, isReadingStage: true)
+        XCTAssertEqual(center.pendingRequests.count, IOSAlarmSchedulerImpl.readingEscapeReminderOffsetsSeconds.count)
+        let firstReadingTrigger = center.pendingRequests["quran_alarm_33_escape_1"]?.trigger as? UNTimeIntervalNotificationTrigger
+        XCTAssertEqual(firstReadingTrigger?.timeInterval, TimeInterval(IOSAlarmSchedulerImpl.readingEscapeReminderOffsetsSeconds[0]))
     }
 }

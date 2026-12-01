@@ -46,6 +46,7 @@ for font_file in cairo_regular.ttf cairo_medium.ttf cairo_semibold.ttf cairo_bol
 done
 
 # 3. Copy & convert alarm sounds (.m4a for AVAudioPlayer + <=28s .caf IMA4 for UNNotificationSound)
+rm -f "$OUT_SOUNDS_DIR"/calm_tone*
 for m4a_name in adhan_fajr eid_takbeer quran_alert; do
   if [ ! -f "$ANDROID_RAW_DIR/${m4a_name}.m4a" ]; then
     echo "ERROR: Missing raw audio $ANDROID_RAW_DIR/${m4a_name}.m4a" >&2
@@ -54,19 +55,12 @@ for m4a_name in adhan_fajr eid_takbeer quran_alert; do
   cp -f "$ANDROID_RAW_DIR/${m4a_name}.m4a" "$OUT_SOUNDS_DIR/${m4a_name}.m4a"
 done
 
-if [ ! -f "$ANDROID_RAW_DIR/calm_tone.webm" ]; then
-  echo "ERROR: Missing raw audio $ANDROID_RAW_DIR/calm_tone.webm" >&2
-  exit 1
-fi
-
 if ! command -v ffmpeg >/dev/null 2>&1; then
-  echo "ERROR: ffmpeg is required to convert calm_tone.webm and build iOS notification tones" >&2
+  echo "ERROR: ffmpeg is required to build iOS notification tones" >&2
   exit 1
 fi
 
-ffmpeg -y -loglevel error -i "$ANDROID_RAW_DIR/calm_tone.webm" -vn -c:a aac -b:a 128k "$OUT_SOUNDS_DIR/calm_tone.m4a"
-
-for tone_name in adhan_fajr eid_takbeer quran_alert calm_tone; do
+for tone_name in adhan_fajr eid_takbeer quran_alert; do
   src_m4a="$OUT_SOUNDS_DIR/${tone_name}.m4a"
   tmp_wav="$TMP_DIR/${tone_name}_28s.wav"
   out_caf="$OUT_SOUNDS_DIR/${tone_name}_28s.caf"
@@ -86,4 +80,4 @@ if [ "$page_count" -ne 604 ]; then
   exit 1
 fi
 
-echo "PASS: Prepared ayahinfo.db, $page_count WebP pages, 4 Cairo fonts, 4 .m4a and 4 .caf tones."
+echo "PASS: Prepared ayahinfo.db, $page_count WebP pages, 4 Cairo fonts, 3 .m4a and 3 .caf tones."

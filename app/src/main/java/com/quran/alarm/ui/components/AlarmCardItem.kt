@@ -179,7 +179,7 @@ fun AlarmCardItem(
             // Full-width Golden Surah/Wird Badge
             GoldBadgeSurface(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "📖 ${AlarmUiFormatters.formatWirdCardSummary(alarm)}",
+                    text = AlarmUiFormatters.formatWirdCardSummary(alarm),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,

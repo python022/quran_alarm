@@ -82,6 +82,29 @@ final class QuranAlarmUITests: XCTestCase {
         XCTAssertTrue(emptyListHeader.waitForExistence(timeout: 5), "Alarm list should return to 0 after deletion")
     }
 
+    func testRealSchedulerAndSessionRestorationWithoutUITestMode() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITestResetState", "-UITestSkipSystemPrompts", "-UITestSeedReadingSession"]
+        app.launch()
+
+        // Real AlarmSessionCoordinator restores seeded reading session on cold launch without -UITestMode
+        XCTAssertTrue(app.otherElements["mushaf_page_canvas"].waitForExistence(timeout: 8))
+
+        let nextStepBtn = app.buttons["next_line_or_page_button"]
+        let dismissUnlockedBtn = app.buttons["complete_wird_dismiss_button"]
+        for _ in 0..<8 {
+            if dismissUnlockedBtn.exists { break }
+            if nextStepBtn.waitForExistence(timeout: 3), nextStepBtn.isEnabled {
+                nextStepBtn.tap()
+            }
+        }
+        XCTAssertTrue(dismissUnlockedBtn.waitForExistence(timeout: 5))
+        dismissUnlockedBtn.tap()
+
+        // Completing the real session clears sessionStore and returns to real AlarmListView + IOSAlarmSchedulerImpl
+        XCTAssertTrue(app.staticTexts["قائمة المنبهات (0)"].waitForExistence(timeout: 5))
+    }
+
     private func scrollToElement(_ element: XCUIElement, in app: XCUIApplication, maxSwipes: Int = 6) {
         let scrollView = app.scrollViews.firstMatch
         for _ in 0..<maxSwipes {

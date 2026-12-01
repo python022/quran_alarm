@@ -312,35 +312,21 @@ class AyahInfoDatabase(
     }
 
     /**
-     * Resolves the Mushaf page and line span for [startAyah]..[endAyah] in [surahNumber].
+     * Resolves the Mushaf page span for [startAyah]..[endAyah] in [surahNumber].
      */
     @Synchronized
     fun getAyahRangeInfo(surahNumber: Int, startAyah: Int, endAyah: Int): AyahPageRange? {
         val db = getDb()
         val sql = "SELECT MIN(page_number), MAX(page_number) FROM glyphs " +
             "WHERE sura_number = ? AND ayah_number BETWEEN ? AND ?"
-        var minPage: Int? = null
-        var maxPage: Int? = null
         db.rawQuery(sql, arrayOf(surahNumber.toString(), startAyah.toString(), endAyah.toString())).use { cursor ->
             if (cursor.moveToFirst() && !cursor.isNull(0) && !cursor.isNull(1)) {
-                minPage = cursor.getInt(0).coerceIn(1, 604)
-                maxPage = cursor.getInt(1).coerceIn(1, 604)
+                val startP = cursor.getInt(0).coerceIn(1, 604)
+                val endP = cursor.getInt(1).coerceIn(1, 604)
+                return AyahPageRange(startPage = startP, endPage = endP)
             }
         }
-        val startP = minPage ?: return null
-        val endP = maxPage ?: return null
-        val startLine: Int
-        val endLine: Int
-        if (startP == endP) {
-            val range = getAyahLineRangeOnPage(surahNumber, startAyah, endAyah, startP)
-            startLine = range?.first ?: 1
-            endLine = range?.last ?: getPageLineCount(endP)
-        } else {
-            startLine = getAyahLineRangeOnPage(surahNumber, startAyah, endAyah, startP)?.first ?: 1
-            endLine = getAyahLineRangeOnPage(surahNumber, startAyah, endAyah, endP)?.last
-                ?: getPageLineCount(endP)
-        }
-        return AyahPageRange(startPage = startP, endPage = endP, startLine = startLine, endLine = endLine)
+        return null
     }
 
     /**

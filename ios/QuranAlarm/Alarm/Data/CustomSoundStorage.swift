@@ -1,4 +1,5 @@
 import AVFoundation
+import Darwin
 import Foundation
 
 public struct ImportedAudioResult {
@@ -9,9 +10,11 @@ public struct ImportedAudioResult {
 }
 
 /// Centralized storage and security-validation helper for custom alarm sound files.
-/// Stores full-length imported audio in Application Support (`custom_sounds`) up to 15 MB,
-/// and generates a <= 28s Linear PCM `.caf` notification sound in `Library/Sounds` for lock-screen delivery.
+/// Stores full-length imported audio in Application Support (`custom_sounds`) up to 15 MB using
+/// container-independent relative URIs (`custom://alarm_sound_<UUID>.<ext>`), and generates a <= 28s
+/// Linear PCM `.caf` notification sound in `Library/Sounds` with lock-screen-safe file protection.
 public enum CustomSoundStorage {
+    public static let customScheme = "custom"
     public static let customSoundsDirName = "custom_sounds"
     public static let maxCustomAudioBytes: Int64 = 15 * 1024 * 1024
     public static let maxNotificationDurationSeconds: Double = 28.0
@@ -46,9 +49,108 @@ public enum CustomSoundStorage {
         return library.appendingPathComponent("Sounds", isDirectory: true)
     }
 
+    /// Formats a portable, case-safe custom sound URI (`custom:///alarm_sound_<uuid>.<ext>`)
+    /// with an empty host so RFC 3986 host lowercasing never mismatches case-sensitive iOS APFS.
+    public static func customSoundURI(forFileName fileName: String) -> String {
+        "\(customScheme):///\(fileName)"
+    }
+
     public static func notificationCAFFileName(forAudioFileURL url: URL) -> String {
         let stem = url.deletingPathExtension().lastPathComponent
         return "\(stem)_notif.caf"
+    }
+
+    /// Validates a single-segment managed custom sound file name (`alarm_sound_<ID>.<ext>`).
+    private static func isValidManagedSoundFileName(_ name: String) -> Bool {
+        guard !name.isEmpty,
+              !name.contains("/"),
+              !name.contains("\\"),
+              !name.contains(".."),
+              name.hasPrefix("alarm_sound_") else {
+            return false
+        }
+        let ext = (name as NSString).pathExtension.lowercased()
+        let stem = (name as NSString).deletingPathExtension
+        return stem.count > "alarm_sound_".count && allowedExtensions.contains(ext)
+    }
+
+    /// Extracts a validated custom sound file name from either:
+    /// 1. Container-independent `custom://alarm_sound_<UUID>.<ext>` URIs, or
+    /// 2. Legacy `file://.../custom_sounds/alarm_sound_<UUID>.<ext>` URIs (automatically surviving
+    ///    iOS Application Container UUID changes across App Store / TestFlight / Xcode updates),
+    /// while strictly rejecting path traversal (`..`), query strings, fragments, and external paths.
+    public static func extractSafeCustomFileName(
+        from uriString: String,
+        fileManager: FileManager = .default,
+        customSoundsDirOverride: URL? = nil
+    ) -> String? {
+        guard !uriString.contains(".."),
+              let comps = URLComponents(string: uriString),
+              comps.query == nil,
+              comps.fragment == nil,
+              let scheme = comps.scheme?.lowercased() else {
+            return nil
+        }
+
+        if scheme == customScheme {
+            let hostPart = comps.host ?? ""
+            let pathPart = comps.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let candidate: String
+            if !hostPart.isEmpty && pathPart.isEmpty {
+                candidate = hostPart
+            } else if hostPart.isEmpty && !pathPart.isEmpty {
+                candidate = pathPart
+            } else {
+                return nil
+            }
+            return isValidManagedSoundFileName(candidate) ? candidate : nil
+        }
+
+        if scheme == "file" {
+            guard comps.host == nil || comps.host?.isEmpty == true,
+                  let parsed = comps.url else {
+                return nil
+            }
+            let rawComponents = parsed.pathComponents
+            guard !rawComponents.contains("..") else { return nil }
+
+            let dirURL = customSoundsDirectory(
+                fileManager: fileManager,
+                customSoundsDirOverride: customSoundsDirOverride
+            ).standardizedFileURL.resolvingSymlinksInPath()
+            let targetURL = parsed.standardizedFileURL.resolvingSymlinksInPath()
+            let prefix = dirURL.path.hasSuffix("/") ? dirURL.path : dirURL.path + "/"
+
+            if targetURL.path.hasPrefix(prefix) {
+                let rel = String(targetURL.path.dropFirst(prefix.count))
+                guard isValidManagedSoundFileName(rel) else { return nil }
+                return rel
+            }
+
+            // Rebase legacy container-bound file://.../custom_sounds/alarm_sound_<UUID>.<ext> across updates
+            let count = rawComponents.count
+            if count >= 2,
+               rawComponents[count - 2] == customSoundsDirName,
+               isValidManagedSoundFileName(rawComponents[count - 1]) {
+                return rawComponents[count - 1]
+            }
+        }
+
+        return nil
+    }
+
+    /// Normalizes legacy container-bound `file://` or legacy `custom://` URIs into portable `custom:///` URIs,
+    /// preserves recognized built-in presets, and rejects untrusted/external URIs (returning `nil`).
+    public static func canonicalizeCustomSoundURI(_ uriString: String?) -> String? {
+        guard let uriString else { return nil }
+        if uriString == AlarmSoundPresets.uriDefault
+            || AlarmSoundPresets.presetOptions.contains(where: { $0.uriString == uriString }) {
+            return uriString
+        }
+        if let fileName = extractSafeCustomFileName(from: uriString), isValidManagedSoundFileName(fileName) {
+            return customSoundURI(forFileName: fileName)
+        }
+        return nil
     }
 
     public static func resolveSafeCustomSoundURL(
@@ -56,20 +158,21 @@ public enum CustomSoundStorage {
         fileManager: FileManager = .default,
         customSoundsDirOverride: URL? = nil
     ) -> URL? {
-        guard let parsed = URL(string: uriString),
-              parsed.scheme?.lowercased() == "file",
-              parsed.host == nil || parsed.host?.isEmpty == true,
-              parsed.query == nil,
-              parsed.fragment == nil else {
+        guard let safeFileName = extractSafeCustomFileName(
+            from: uriString,
+            fileManager: fileManager,
+            customSoundsDirOverride: customSoundsDirOverride
+        ) else {
             return nil
         }
 
-        let dirPath = customSoundsDirectory(
+        let dirURL = customSoundsDirectory(
             fileManager: fileManager,
             customSoundsDirOverride: customSoundsDirOverride
-        ).standardizedFileURL.resolvingSymlinksInPath().path
-        let targetURL = parsed.standardizedFileURL.resolvingSymlinksInPath()
-        let prefix = dirPath.hasSuffix("/") ? dirPath : dirPath + "/"
+        ).standardizedFileURL.resolvingSymlinksInPath()
+        let targetURL = dirURL.appendingPathComponent(safeFileName).standardizedFileURL.resolvingSymlinksInPath()
+        let prefix = dirURL.path.hasSuffix("/") ? dirURL.path : dirURL.path + "/"
+
         guard targetURL.path.hasPrefix(prefix), fileManager.fileExists(atPath: targetURL.path) else {
             return nil
         }
@@ -100,6 +203,19 @@ public enum CustomSoundStorage {
         return cafName
     }
 
+    public static func applyOfflineAndLockScreenAttributes(to url: URL, excludeFromBackup: Bool = true, fileManager: FileManager = .default) {
+        try? fileManager.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+            ofItemAtPath: url.path
+        )
+        if excludeFromBackup {
+            var mutableURL = url
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? mutableURL.setResourceValues(values)
+        }
+    }
+
     public static func importAudio(
         from sourceURL: URL,
         fallbackDisplayName: String = "ملف صوتي مخصص",
@@ -127,32 +243,46 @@ public enum CustomSoundStorage {
         do {
             try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
             try fileManager.createDirectory(at: libSoundsDir, withIntermediateDirectories: true)
+            applyOfflineAndLockScreenAttributes(to: dir, excludeFromBackup: true, fileManager: fileManager)
+            applyOfflineAndLockScreenAttributes(to: libSoundsDir, excludeFromBackup: true, fileManager: fileManager)
         } catch {
             return nil
         }
 
         let ext = sourceURL.pathExtension.lowercased()
         let safeExt = allowedExtensions.contains(ext) ? ext : "m4a"
-        let baseName = "alarm_sound_\(UUID().uuidString)"
-        let targetURL = dir.appendingPathComponent("\(baseName).\(safeExt)")
+        let baseName = "alarm_sound_\(UUID().uuidString.lowercased())"
+        let fileName = "\(baseName).\(safeExt)"
+        let targetURL = dir.appendingPathComponent(fileName)
         let targetCAFURL = libSoundsDir.appendingPathComponent("\(baseName)_notif.caf")
 
         do {
-            let values = try sourceURL.resourceValues(forKeys: [.fileSizeKey, .nameKey])
-            if let fileSize = values.fileSize, Int64(fileSize) > maxCustomAudioBytes {
+            // Fast pre-check when metadata is available; authoritative symlink/regular-file/size
+            // enforcement happens atomically inside copyFileWithSizeLimit via open(O_NOFOLLOW) + fstat.
+            let values = try? sourceURL.resourceValues(forKeys: [.fileSizeKey, .isSymbolicLinkKey])
+            if values?.isSymbolicLink == true {
                 return nil
             }
-            try fileManager.copyItem(at: sourceURL, to: targetURL)
-
-            let copiedAttrs = try fileManager.attributesOfItem(atPath: targetURL.path)
-            let copiedSize = (copiedAttrs[.size] as? NSNumber)?.int64Value ?? 0
+            if let fileSize = values?.fileSize, Int64(fileSize) > maxCustomAudioBytes {
+                return nil
+            }
+            let copiedSize = try copyFileWithSizeLimit(
+                from: sourceURL,
+                to: targetURL,
+                maxBytes: maxCustomAudioBytes,
+                fileManager: fileManager
+            )
             guard copiedSize > 0, copiedSize <= maxCustomAudioBytes, isPlayableAudioFile(targetURL) else {
                 try? fileManager.removeItem(at: targetURL)
                 return nil
             }
 
+            applyOfflineAndLockScreenAttributes(to: targetURL, excludeFromBackup: true, fileManager: fileManager)
+
             let createdCAF = convertToNotificationCAF(from: targetURL, to: targetCAFURL)
-            if !createdCAF {
+            if createdCAF {
+                applyOfflineAndLockScreenAttributes(to: targetCAFURL, excludeFromBackup: true, fileManager: fileManager)
+            } else {
                 try? fileManager.removeItem(at: targetCAFURL)
             }
 
@@ -161,7 +291,7 @@ public enum CustomSoundStorage {
             return ImportedAudioResult(
                 copiedURL: targetURL,
                 notificationCAFURL: createdCAF ? targetCAFURL : nil,
-                uriString: targetURL.absoluteString,
+                uriString: customSoundURI(forFileName: fileName),
                 displayName: displayName
             )
         } catch {
@@ -169,6 +299,76 @@ public enum CustomSoundStorage {
             try? fileManager.removeItem(at: targetCAFURL)
             return nil
         }
+    }
+
+    /// Atomically opens [sourceURL] with `O_RDONLY | O_NOFOLLOW`, validates via `fstat` that the open
+    /// descriptor is a regular file (`S_IFREG`) within [maxBytes], and streams it into [destinationURL]
+    /// in 64 KB chunks. Eliminates symlink TOCTOU races and works reliably with iOS File Providers.
+    private static func copyFileWithSizeLimit(
+        from sourceURL: URL,
+        to destinationURL: URL,
+        maxBytes: Int64,
+        fileManager: FileManager
+    ) throws -> Int64 {
+        let fd = sourceURL.withUnsafeFileSystemRepresentation { pathPtr -> Int32 in
+            guard let pathPtr else { return -1 }
+            return Darwin.open(pathPtr, O_RDONLY | O_NOFOLLOW)
+        }
+        guard fd >= 0 else {
+            throw NSError(
+                domain: "CustomSoundStorage",
+                code: 3,
+                userInfo: [NSLocalizedDescriptionKey: "Refused to open symlink or unreadable audio source"]
+            )
+        }
+        var st = stat()
+        guard Darwin.fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
+            Darwin.close(fd)
+            throw NSError(
+                domain: "CustomSoundStorage",
+                code: 4,
+                userInfo: [NSLocalizedDescriptionKey: "Audio source is not a regular file"]
+            )
+        }
+        if st.st_size > maxBytes {
+            Darwin.close(fd)
+            throw NSError(
+                domain: "CustomSoundStorage",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Audio file exceeds max size limit"]
+            )
+        }
+
+        let reader = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? reader.close() }
+
+        guard fileManager.createFile(atPath: destinationURL.path, contents: nil) else {
+            throw NSError(domain: "CustomSoundStorage", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to create destination file"])
+        }
+        let writer = try FileHandle(forWritingTo: destinationURL)
+        defer { try? writer.close() }
+
+        var totalBytes: Int64 = 0
+        let chunkSize = 64 * 1024
+        while true {
+            let chunk: Data
+            if #available(iOS 13.4, *) {
+                chunk = try reader.read(upToCount: chunkSize) ?? Data()
+            } else {
+                chunk = reader.readData(ofLength: chunkSize)
+            }
+            if chunk.isEmpty { break }
+            totalBytes += Int64(chunk.count)
+            if totalBytes > maxBytes {
+                throw NSError(domain: "CustomSoundStorage", code: 2, userInfo: [NSLocalizedDescriptionKey: "Audio file exceeds max size limit"])
+            }
+            if #available(iOS 13.4, *) {
+                try writer.write(contentsOf: chunk)
+            } else {
+                writer.write(chunk)
+            }
+        }
+        return totalBytes
     }
 
     /// Converts the first <= 28 seconds of [sourceURL] to 16-bit Linear PCM mono 22050 Hz `.caf`
@@ -329,15 +529,21 @@ public enum CustomSoundStorage {
             librarySoundsDirOverride: librarySoundsDirOverride
         )
 
-        let referencedURLs = referencedUriStrings.compactMap {
-            resolveSafeCustomSoundURL(
-                uriString: $0,
-                fileManager: fileManager,
-                customSoundsDirOverride: customSoundsDirOverride
-            )
-        }
-        let referencedPaths = Set(referencedURLs.map(\.path))
-        let referencedCAFNames = Set(referencedURLs.map { notificationCAFFileName(forAudioFileURL: $0) })
+        let referencedFileNames = Set(
+            referencedUriStrings.compactMap {
+                extractSafeCustomFileName(
+                    from: $0,
+                    fileManager: fileManager,
+                    customSoundsDirOverride: customSoundsDirOverride
+                )
+            }
+        )
+        let referencedCAFNames = Set(
+            referencedFileNames.map { fileName -> String in
+                let stem = (fileName as NSString).deletingPathExtension
+                return "\(stem)_notif.caf"
+            }
+        )
 
         if fileManager.fileExists(atPath: dir.path),
            let contents = try? fileManager.contentsOfDirectory(
@@ -345,11 +551,11 @@ public enum CustomSoundStorage {
             includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey]
            ) {
             for fileURL in contents {
-                let resolvedPath = fileURL.standardizedFileURL.resolvingSymlinksInPath().path
+                let fileName = fileURL.lastPathComponent
                 let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey])
                 guard values?.isRegularFile == true else { continue }
                 let modDate = values?.contentModificationDate ?? now
-                if !referencedPaths.contains(resolvedPath) && now.timeIntervalSince(modDate) >= minAge {
+                if !referencedFileNames.contains(fileName) && now.timeIntervalSince(modDate) >= minAge {
                     try? fileManager.removeItem(at: fileURL)
                 }
             }

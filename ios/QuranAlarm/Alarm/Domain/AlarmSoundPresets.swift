@@ -20,14 +20,13 @@ public enum AlarmSoundPresets {
     public static let uriDefault = "default_alarm"
     public static let uriAdhanFajr = "builtin://adhan_fajr"
     public static let uriEidTakbeer = "builtin://eid_takbeer"
-    public static let uriCalmTone = "builtin://calm_tone"
     public static let uriQuranAlert = "builtin://quran_alert"
+    private static let legacyRemovedCalmTone = "builtin://calm_tone"
 
     public static let presetOptions: [AlarmSoundOption] = [
         AlarmSoundOption(title: "النغمة الافتراضية", uriString: nil),
         AlarmSoundOption(title: "أذان الفجر", uriString: uriAdhanFajr),
         AlarmSoundOption(title: "تكبيرات العيد", uriString: uriEidTakbeer),
-        AlarmSoundOption(title: "نغمة هادئة", uriString: uriCalmTone),
         AlarmSoundOption(title: "تنبيه قرآني", uriString: uriQuranAlert)
     ]
 
@@ -35,8 +34,15 @@ public enum AlarmSoundPresets {
         "http", "https", "ftp", "ftps", "rtsp", "ws", "wss", "smb"
     ]
 
+    public static func isLegacyRemovedPreset(_ uriString: String?) -> Bool {
+        uriString == legacyRemovedCalmTone
+    }
+
     public static func getTitleForUri(_ uriString: String?, defaultTitle: String = "النغمة الافتراضية") -> String {
-        guard let uri = uriString, !uri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, uri != uriDefault else {
+        guard let uri = uriString,
+              !uri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              uri != uriDefault,
+              !isLegacyRemovedPreset(uri) else {
             return "النغمة الافتراضية"
         }
         return presetOptions.first(where: { $0.uriString == uri })?.title ?? defaultTitle
@@ -44,14 +50,12 @@ public enum AlarmSoundPresets {
 
     public static func bundledResourceBaseName(for uriString: String?) -> String? {
         switch uriString {
-        case nil, "", uriDefault:
+        case nil, "", uriDefault, legacyRemovedCalmTone:
             return "quran_alert"
         case uriAdhanFajr:
             return "adhan_fajr"
         case uriEidTakbeer:
             return "eid_takbeer"
-        case uriCalmTone:
-            return "calm_tone"
         case uriQuranAlert:
             return "quran_alert"
         default:
@@ -76,7 +80,7 @@ public enum AlarmSoundPresets {
             if blockedSchemes.contains(scheme) {
                 return nil
             }
-            if scheme == "file" {
+            if scheme == CustomSoundStorage.customScheme || scheme == "file" {
                 return CustomSoundStorage.resolveSafeCustomSoundURL(
                     uriString: uri,
                     customSoundsDirOverride: customSoundsDirOverride
@@ -99,7 +103,7 @@ public enum AlarmSoundPresets {
               let parsed = URL(string: uri),
               let scheme = parsed.scheme?.lowercased(),
               !blockedSchemes.contains(scheme),
-              scheme == "file" else {
+              scheme == CustomSoundStorage.customScheme || scheme == "file" else {
             return nil
         }
         return CustomSoundStorage.notificationSoundFileName(

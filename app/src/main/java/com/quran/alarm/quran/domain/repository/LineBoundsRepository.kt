@@ -3,13 +3,11 @@ package com.quran.alarm.quran.domain.repository
 import com.quran.alarm.quran.domain.model.LineRect
 
 /**
- * Page and line bounds for a contiguous range of ayahs within a Surah.
+ * Page span for a contiguous range of ayahs within a Surah.
  */
 data class AyahPageRange(
     val startPage: Int,
-    val endPage: Int,
-    val startLine: Int,
-    val endLine: Int
+    val endPage: Int
 )
 
 /**
@@ -36,7 +34,7 @@ interface LineBoundsRepository {
     fun getPageLineCount(pageNumber: Int): Int
 
     /**
-     * Resolves the Mushaf page and line span for [startAyah]..[endAyah] in [surahNumber].
+     * Resolves the Mushaf page span for [startAyah]..[endAyah] in [surahNumber].
      */
     suspend fun getAyahRangeInfo(surahNumber: Int, startAyah: Int, endAyah: Int): AyahPageRange? = null
 
@@ -50,4 +48,3 @@ interface LineBoundsRepository {
         pageNumber: Int
     ): IntRange? = null
 }
-

@@ -61,6 +61,23 @@ internal fun normalizeArabicForSearch(input: String): String {
     return sb.toString()
 }
 
+internal fun matchesSurahSearchQuery(surah: SurahInfo, rawQuery: String): Boolean {
+    val trimmed = rawQuery.trim()
+    if (trimmed.isEmpty()) return true
+    val normalized = normalizeArabicForSearch(trimmed)
+    val strippedPrefix = if (normalized.startsWith("سوره ")) {
+        normalized.removePrefix("سوره ").trim().ifEmpty { normalized }
+    } else {
+        normalized
+    }
+    val normalizedName = normalizeArabicForSearch(surah.nameArabic)
+    val normalizedWithTitle = "سوره $normalizedName"
+    return normalizedName.contains(strippedPrefix) ||
+        normalizedWithTitle.contains(normalized) ||
+        surah.number.toString().contains(strippedPrefix) ||
+        surah.startPage.toString().contains(strippedPrefix)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SurahSearchPickerBottomSheet(
@@ -70,16 +87,7 @@ fun SurahSearchPickerBottomSheet(
 ) {
     var searchQuery by remember { mutableStateOf("") }
     val filteredSurahs = remember(searchQuery) {
-        if (searchQuery.isBlank()) {
-            QuranStructure.SURAHS
-        } else {
-            val q = normalizeArabicForSearch(searchQuery.trim())
-            QuranStructure.SURAHS.filter {
-                normalizeArabicForSearch(it.nameArabic).contains(q) ||
-                    it.number.toString().contains(q) ||
-                    it.startPage.toString().contains(q)
-            }
-        }
+        QuranStructure.SURAHS.filter { matchesSurahSearchQuery(it, searchQuery) }
     }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
