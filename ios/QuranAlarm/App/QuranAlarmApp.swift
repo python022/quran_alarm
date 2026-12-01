@@ -16,18 +16,30 @@ public struct QuranAlarmApp: App {
         let repo = AlarmRepositoryImpl()
         let sessionStore = AlarmSessionStore()
 
-        #if DEBUG
-        let args = ProcessInfo.processInfo.arguments
-        let uiTestMode = args.contains("-UITestMode")
-        let skipSystemPrompts = args.contains("-UITestSkipSystemPrompts")
-        let resetState = args.contains("-UITestResetState")
+        let uiTestMode = UITestLaunchFlags.isUITestMode
+        let skipSystemPrompts = UITestLaunchFlags.skipSystemPrompts
+        let resetState = UITestLaunchFlags.resetState
 
         if resetState {
             repo.clearAll()
             sessionStore.clearSession()
         }
 
-        if args.contains("-UITestSeedReadingSession") {
+        if UITestLaunchFlags.seedReadingSession {
+            repo.saveAlarm(
+                AlarmItem(
+                    id: 777,
+                    hour: 5,
+                    minute: 0,
+                    isEnabled: true,
+                    isVibrationEnabled: false,
+                    label: "جلسة مستأنفة للاختبار",
+                    targetPage: 1,
+                    startPage: 1,
+                    pageCount: 1,
+                    volumeLevel: 80
+                )
+            )
             sessionStore.saveSession(
                 PersistedAlarmSession(
                     active: true,
@@ -45,10 +57,6 @@ public struct QuranAlarmApp: App {
                 )
             )
         }
-        #else
-        let uiTestMode = false
-        let skipSystemPrompts = false
-        #endif
 
         let iosScheduler = IOSAlarmSchedulerImpl(
             isUITestMode: uiTestMode,

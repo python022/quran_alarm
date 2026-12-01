@@ -113,4 +113,24 @@ final class AyahInfoDatabaseTests: XCTestCase {
         let tawbahRange = database.getAyahLineRangeOnPage(surahNumber: 9, startAyah: 1, endAyah: 3, pageNumber: 187)
         XCTAssertEqual(tawbahRange?.lowerBound, 2)
     }
+
+    func testConcurrentReadsAndCloseRemainThreadSafe() {
+        let group = DispatchGroup()
+        let queue = DispatchQueue(label: "com.quran.alarm.test.db.stress", attributes: .concurrent)
+
+        for i in 1...40 {
+            group.enter()
+            queue.async {
+                let page = (i % 20) + 1
+                _ = self.database.getLinesForPage(page)
+                if i % 10 == 0 {
+                    self.database.close()
+                }
+                _ = self.database.getAyahRangeInfo(surahNumber: 2, startAyah: 1, endAyah: 5)
+                group.leave()
+            }
+        }
+        XCTAssertEqual(group.wait(timeout: .now() + 10), .success)
+        XCTAssertEqual(database.getLinesForPage(1).count, 8)
+    }
 }

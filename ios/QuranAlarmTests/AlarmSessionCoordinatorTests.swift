@@ -210,6 +210,18 @@ final class AlarmSessionCoordinatorTests: XCTestCase {
         coordinator.handleAppDidEnterBackground()
         XCTAssertFalse(coordinator.isPresentingAlert)
 
+        repo.saveAlarm(
+            AlarmItem(
+                id: 77,
+                hour: 5,
+                minute: 0,
+                isEnabled: true,
+                label: "استئناف",
+                targetPage: 4,
+                startPage: 4,
+                pageCount: 2
+            )
+        )
         sessionStore.saveSession(
             PersistedAlarmSession(
                 active: true,
@@ -256,5 +268,90 @@ final class AlarmSessionCoordinatorTests: XCTestCase {
         XCTAssertFalse(repo.getAlarmById(200)?.isEnabled ?? true)
         XCTAssertNil(repo.getAlarmById(201)?.snoozeTriggerMillis)
         XCTAssertEqual(scheduler.rescheduledAlarms.last?.map(\.id), [201])
+    }
+
+    func testRestoreActiveSessionClearsOrphanedSessionWhenBackingAlarmDeleted() {
+        // Persist a session whose backing alarm (id 888) does not exist in repository
+        sessionStore.saveSession(
+            PersistedAlarmSession(
+                active: true,
+                stage: AlarmSessionStore.stageMushafReading,
+                alarmId: 888,
+                label: "منبه محذوف",
+                startPage: 1,
+                pageCount: 1,
+                volumeLevel: 80,
+                isVibrate: false,
+                soundUri: nil,
+                wirdSurahNumber: nil,
+                startAyah: nil,
+                dailyAyahCount: nil
+            )
+        )
+        coordinator.restoreActiveSessionIfNeeded()
+        XCTAssertFalse(coordinator.isPresentingAlert, "Orphaned session must not lock user into alert screen")
+        XCTAssertNil(sessionStore.loadSession(), "Orphaned session must be cleared from store")
+    }
+
+    func testEscapeReminderTapAfterAppTerminationPreservesMushafReadingStage() {
+        let alarm = AlarmItem(id: 91, hour: 5, minute: 0, isEnabled: true, label: "ورد الفجر", targetPage: 3, startPage: 3, pageCount: 2)
+        repo.saveAlarm(alarm)
+        sessionStore.saveSession(
+            PersistedAlarmSession(
+                active: true,
+                stage: AlarmSessionStore.stageMushafReading,
+                alarmId: 91,
+                label: "ورد الفجر",
+                startPage: 3,
+                pageCount: 2,
+                volumeLevel: 80,
+                isVibrate: false,
+                soundUri: nil,
+                wirdSurahNumber: nil,
+                startAyah: nil,
+                dailyAyahCount: nil
+            )
+        )
+
+        // App was killed in background -> isPresentingAlert is false when user taps escape reminder
+        XCTAssertFalse(coordinator.isPresentingAlert)
+        coordinator.handleNotificationResponse(
+            actionIdentifier: UNNotificationDefaultActionIdentifier,
+            userInfo: ["alarmId": 91]
+        )
+
+        XCTAssertTrue(coordinator.isPresentingAlert)
+        XCTAssertEqual(
+            coordinator.activeAlertViewModel?.uiState.stage,
+            .mushafReading,
+            "Tapping escape reminder after background kill must resume .mushafReading without re-ringing"
+        )
+        coordinator.finishSession()
+    }
+
+    func testCheckForegroundDueAlarmsCatchesRepeatingAlarmAcrossMidnight() {
+        let cal = AlarmItem.gregorianCalendar()
+        // Monday 2026-11-30 is weekday 2 (Sunday=1, Monday=2); Tuesday 2026-12-01 00:00:30 is 90s after Mon 23:59:00
+        let tuesdayAfterMidnight = cal.date(from: DateComponents(year: 2026, month: 12, day: 1, hour: 0, minute: 0, second: 30))!
+        let mondayWeekday = cal.component(.weekday, from: cal.date(byAdding: .day, value: -1, to: tuesdayAfterMidnight)!)
+
+        let mondayLateAlarm = AlarmItem(
+            id: 95,
+            hour: 23,
+            minute: 59,
+            repeatDays: [mondayWeekday],
+            isEnabled: true,
+            label: "ورد الليل"
+        )
+        repo.saveAlarm(mondayLateAlarm)
+
+        coordinator.checkForegroundDueAlarms(
+            nowDate: tuesdayAfterMidnight,
+            catchUpWindowMillis: IOSAlarmSchedulerImpl.postTriggerWindowMillis
+        )
+
+        XCTAssertTrue(coordinator.isPresentingAlert, "Repeating 23:59 alarm must be caught at 00:00:30 within 95s window")
+        XCTAssertEqual(coordinator.activeAlertViewModel?.uiState.alarmId, 95)
+        coordinator.finishSession()
     }
 }

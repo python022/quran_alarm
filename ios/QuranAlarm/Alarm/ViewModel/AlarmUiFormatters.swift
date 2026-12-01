@@ -385,7 +385,7 @@ public enum AlarmUiFormatters {
         return WirdSelectionSummary(
             rangeText: rangeText,
             livePreviewHeadline: "معاينة الورد: \(rangeText)",
-            livePreviewSubline: " إجمالي الورد: \(formatPagesCount(safeCount)) • ⏱ الوقت التقريبي: \(estimated)",
+            livePreviewSubline: "إجمالي الورد: \(formatPagesCount(safeCount)) • ⏱ الوقت التقريبي: \(estimated)",
             forecastSummary: khatmaForecast.forecastSummary,
             estimatedTime: estimated,
             pageCount: safeCount

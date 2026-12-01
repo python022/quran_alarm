@@ -66,8 +66,8 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
         pageManager: QuranPageManager? = QuranPageManager(),
         lineBoundsRepository: LineBoundsRepository = AyahInfoLineBoundsRepositoryImpl(),
         audioManager: SmartAlarmAudioManager = SmartAlarmAudioManager(),
-        isUITestMode: Bool = ProcessInfo.processInfo.arguments.contains("-UITestMode"),
-        disableAudioOutput: Bool = ProcessInfo.processInfo.arguments.contains("-UITestSkipSystemPrompts"),
+        isUITestMode: Bool = UITestLaunchFlags.isUITestMode,
+        disableAudioOutput: Bool = UITestLaunchFlags.skipSystemPrompts,
         registerSystemHooks: Bool = true
     ) {
         self.repository = repository
@@ -103,6 +103,12 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
 
     public func restoreActiveSessionIfNeeded() {
         guard !isPresentingAlert, let session = sessionStore.loadSession(), session.active else {
+            return
+        }
+        // Orphaned-session lockout guard: if the backing alarm was deleted, clear the session cleanly.
+        if session.alarmId >= 0, repository.getAlarmById(session.alarmId) == nil {
+            sessionStore.clearSession()
+            scheduler.cancelSessionEscapeReminders(alarmId: session.alarmId)
             return
         }
         scheduler.cancelSessionEscapeReminders(alarmId: session.alarmId)
@@ -266,7 +272,10 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
             startAyah: active.startAyah,
             dailyAyahCount: active.dailyAyahCount
         )
-        scheduler.scheduleSessionEscapeReminders(baseAlarm)
+        scheduler.scheduleSessionEscapeReminders(
+            baseAlarm,
+            isReadingStage: active.stage == .mushafReading
+        )
     }
 
     public func handleAppDidBecomeActive(nowDate: Date = Date()) {
@@ -460,13 +469,9 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
         guard !isPresentingAlert else { return }
         let nowMillis = Int64((nowDate.timeIntervalSince1970 * 1000.0).rounded())
         let cal = AlarmItem.gregorianCalendar()
-        let nowComps = cal.dateComponents([.year, .month, .day, .hour, .minute, .weekday, .second], from: nowDate)
-        guard let curYear = nowComps.year,
-              let curMonth = nowComps.month,
-              let curDay = nowComps.day,
-              let curHour = nowComps.hour,
-              let curMinute = nowComps.minute,
-              let curWeekday = nowComps.weekday else {
+        let nowComps = cal.dateComponents([.hour, .minute, .second], from: nowDate)
+        guard let curHour = nowComps.hour,
+              let curMinute = nowComps.minute else {
             return
         }
         let curSecond = nowComps.second ?? 0
@@ -508,20 +513,34 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
                 if let explicit = alarm.explicitTriggerMillis, explicit > nowMillis {
                     continue
                 }
-                guard alarm.repeatDays.contains(curWeekday) else { continue }
-
-                var todayComps = DateComponents()
-                todayComps.year = curYear
-                todayComps.month = curMonth
-                todayComps.day = curDay
-                todayComps.hour = alarm.hour
-                todayComps.minute = alarm.minute
-                todayComps.second = 0
-                guard let scheduledToday = cal.date(from: todayComps) else { continue }
-                let scheduledMillis = Int64((scheduledToday.timeIntervalSince1970 * 1000.0).rounded())
-                guard nowMillis >= scheduledMillis, (nowMillis - scheduledMillis) <= catchUpWindowMillis else {
-                    continue
+                // Check both today and yesterday so repeating alarms scheduled just before midnight
+                // (e.g. 23:59 Mon) are still caught within catchUpWindowMillis after midnight (e.g. 00:00:30 Tue).
+                var candidateDates: [Date] = [nowDate]
+                if let yesterday = cal.date(byAdding: .day, value: -1, to: nowDate) {
+                    candidateDates.append(yesterday)
                 }
+                var matchedScheduledMillis: Int64?
+                for candidateDate in candidateDates {
+                    let candComps = cal.dateComponents([.year, .month, .day, .weekday], from: candidateDate)
+                    guard let candWeekday = candComps.weekday,
+                          alarm.repeatDays.contains(candWeekday) else {
+                        continue
+                    }
+                    var dayComps = DateComponents()
+                    dayComps.year = candComps.year
+                    dayComps.month = candComps.month
+                    dayComps.day = candComps.day
+                    dayComps.hour = alarm.hour
+                    dayComps.minute = alarm.minute
+                    dayComps.second = 0
+                    guard let scheduledDate = cal.date(from: dayComps) else { continue }
+                    let scheduledMillis = Int64((scheduledDate.timeIntervalSince1970 * 1000.0).rounded())
+                    if nowMillis >= scheduledMillis && (nowMillis - scheduledMillis) <= catchUpWindowMillis {
+                        matchedScheduledMillis = scheduledMillis
+                        break
+                    }
+                }
+                guard let scheduledMillis = matchedScheduledMillis else { continue }
 
                 let minuteBucket = scheduledMillis / 60_000
                 let key = "alarm_\(alarm.id)_\(minuteBucket)"
@@ -631,6 +650,15 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
                let active = activeAlertViewModel?.uiState,
                active.alarmId == alarm.id,
                active.stage == .mushafReading {
+                return
+            }
+            // If the app was terminated in background while reading the Mushaf and the user taps
+            // an escape reminder, resume silently in .mushafReading instead of re-ringing loudly!
+            if let persisted = sessionStore.loadSession(),
+               persisted.active,
+               persisted.alarmId == alarm.id,
+               persisted.stage == AlarmSessionStore.stageMushafReading {
+                presentAlarmSession(alarm: alarm, initialStage: .mushafReading, playAudio: false)
                 return
             }
             presentAlarmSession(alarm: alarm, initialStage: .ringing, playAudio: true)

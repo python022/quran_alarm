@@ -46,13 +46,16 @@ public protocol AlarmScheduler {
     func cancel(alarmId: Int)
     func cancelFollowUps(alarmId: Int)
     func rescheduleAll(_ alarms: [AlarmItem])
-    func scheduleSessionEscapeReminders(_ alarm: AlarmItem)
+    func scheduleSessionEscapeReminders(_ alarm: AlarmItem, isReadingStage: Bool)
     func cancelSessionEscapeReminders(alarmId: Int)
     var lastBudgetReport: ScheduleBudgetReport { get }
 }
 
 public extension AlarmScheduler {
-    func scheduleSessionEscapeReminders(_ alarm: AlarmItem) {}
+    func scheduleSessionEscapeReminders(_ alarm: AlarmItem) {
+        scheduleSessionEscapeReminders(alarm, isReadingStage: false)
+    }
+    func scheduleSessionEscapeReminders(_ alarm: AlarmItem, isReadingStage: Bool) {}
     func cancelSessionEscapeReminders(alarmId: Int) {}
     var lastBudgetReport: ScheduleBudgetReport { ScheduleBudgetReport() }
 }
@@ -68,6 +71,7 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
     public static let maxNotificationBudget = 60
     public static let followUpOffsetsSeconds = [30, 60, 90]
     public static let escapeReminderOffsetsSeconds = [5, 25, 50, 80]
+    public static let readingEscapeReminderOffsetsSeconds = [30, 90]
     public static let postTriggerWindowMillis: Int64 = 95_000
     public static let postWindowBridgeOccurrences = 7
 
@@ -88,7 +92,7 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
 
     public init(
         center: UserNotificationCentering = UNUserNotificationCenter.current(),
-        isUITestMode: Bool = ProcessInfo.processInfo.arguments.contains("-UITestMode"),
+        isUITestMode: Bool = UITestLaunchFlags.isUITestMode,
         activeAlarmsProvider: (() -> [AlarmItem])? = nil,
         nowProvider: @escaping () -> Date = { Date() }
     ) {
@@ -165,7 +169,7 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
     }
 
     public func requestAuthorizationIfNeeded(completion: ((Bool) -> Void)? = nil) {
-        if isUITestMode || ProcessInfo.processInfo.arguments.contains("-UITestSkipSystemPrompts") {
+        if isUITestMode || UITestLaunchFlags.skipSystemPrompts {
             completion?(true)
             return
         }
@@ -216,17 +220,13 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
         center.removeDeliveredNotifications(withIdentifiers: Self.allIdentifiers(for: alarmId))
     }
 
-    public func scheduleSessionEscapeReminders(_ alarm: AlarmItem) {
+    public func scheduleSessionEscapeReminders(_ alarm: AlarmItem, isReadingStage: Bool = false) {
         guard !isUITestMode, alarm.id >= 0 else { return }
         cancelSessionEscapeReminders(alarmId: alarm.id)
 
-        let nowMillis = Int64((nowProvider().timeIntervalSince1970 * 1000.0).rounded())
-        let cal = AlarmItem.gregorianCalendar()
-        for (idx, offset) in Self.escapeReminderOffsetsSeconds.enumerated() {
-            let triggerMillis = nowMillis + Int64(offset) * 1_000
-            let fireDate = Date(timeIntervalSince1970: Double(triggerMillis) / 1000.0)
-            let comps = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: fireDate)
-            let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
+        let offsets = isReadingStage ? Self.readingEscapeReminderOffsetsSeconds : Self.escapeReminderOffsetsSeconds
+        for (idx, offset) in offsets.enumerated() {
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: TimeInterval(max(1, offset)), repeats: false)
             let content = buildContent(
                 for: alarm,
                 followUpIndex: idx + 1,
@@ -407,6 +407,7 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
             maxBudget: Self.maxNotificationBudget
         )
         if let delayMs = maxUpgradeDelayMs, let provider = activeAlarmsProvider {
+            postWindowUpgradeWorkItem?.cancel()
             let workItem = DispatchWorkItem { [weak self] in
                 guard let self else { return }
                 let latest = provider()

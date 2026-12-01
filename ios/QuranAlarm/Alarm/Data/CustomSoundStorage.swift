@@ -1,4 +1,5 @@
 import AVFoundation
+import Darwin
 import Foundation
 
 public struct ImportedAudioResult {
@@ -48,8 +49,10 @@ public enum CustomSoundStorage {
         return library.appendingPathComponent("Sounds", isDirectory: true)
     }
 
+    /// Formats a portable, case-safe custom sound URI (`custom:///alarm_sound_<uuid>.<ext>`)
+    /// with an empty host so RFC 3986 host lowercasing never mismatches case-sensitive iOS APFS.
     public static func customSoundURI(forFileName fileName: String) -> String {
-        "\(customScheme)://\(fileName)"
+        "\(customScheme):///\(fileName)"
     }
 
     public static func notificationCAFFileName(forAudioFileURL url: URL) -> String {
@@ -120,7 +123,7 @@ public enum CustomSoundStorage {
 
             if targetURL.path.hasPrefix(prefix) {
                 let rel = String(targetURL.path.dropFirst(prefix.count))
-                guard !rel.isEmpty, !rel.contains("/"), !rel.contains("..") else { return nil }
+                guard isValidManagedSoundFileName(rel) else { return nil }
                 return rel
             }
 
@@ -136,13 +139,18 @@ public enum CustomSoundStorage {
         return nil
     }
 
-    /// Normalizes legacy container-bound `file://` custom sound URIs into portable `custom://` URIs.
+    /// Normalizes legacy container-bound `file://` or legacy `custom://` URIs into portable `custom:///` URIs,
+    /// preserves recognized built-in presets, and rejects untrusted/external URIs (returning `nil`).
     public static func canonicalizeCustomSoundURI(_ uriString: String?) -> String? {
         guard let uriString else { return nil }
+        if uriString == AlarmSoundPresets.uriDefault
+            || AlarmSoundPresets.presetOptions.contains(where: { $0.uriString == uriString }) {
+            return uriString
+        }
         if let fileName = extractSafeCustomFileName(from: uriString), isValidManagedSoundFileName(fileName) {
             return customSoundURI(forFileName: fileName)
         }
-        return uriString
+        return nil
     }
 
     public static func resolveSafeCustomSoundURL(
@@ -243,17 +251,19 @@ public enum CustomSoundStorage {
 
         let ext = sourceURL.pathExtension.lowercased()
         let safeExt = allowedExtensions.contains(ext) ? ext : "m4a"
-        let baseName = "alarm_sound_\(UUID().uuidString)"
+        let baseName = "alarm_sound_\(UUID().uuidString.lowercased())"
         let fileName = "\(baseName).\(safeExt)"
         let targetURL = dir.appendingPathComponent(fileName)
         let targetCAFURL = libSoundsDir.appendingPathComponent("\(baseName)_notif.caf")
 
         do {
-            let values = try sourceURL.resourceValues(forKeys: [.fileSizeKey, .nameKey, .isSymbolicLinkKey, .isRegularFileKey])
-            guard values.isSymbolicLink != true, values.isRegularFile == true else {
+            // Fast pre-check when metadata is available; authoritative symlink/regular-file/size
+            // enforcement happens atomically inside copyFileWithSizeLimit via open(O_NOFOLLOW) + fstat.
+            let values = try? sourceURL.resourceValues(forKeys: [.fileSizeKey, .isSymbolicLinkKey])
+            if values?.isSymbolicLink == true {
                 return nil
             }
-            if let fileSize = values.fileSize, Int64(fileSize) > maxCustomAudioBytes {
+            if let fileSize = values?.fileSize, Int64(fileSize) > maxCustomAudioBytes {
                 return nil
             }
             let copiedSize = try copyFileWithSizeLimit(
@@ -291,15 +301,45 @@ public enum CustomSoundStorage {
         }
     }
 
-    /// Streams [sourceURL] into [destinationURL] in 64 KB chunks while enforcing [maxBytes] on the fly,
-    /// preventing unbounded disk exhaustion when `fileSize` metadata is missing or races (TOCTOU).
+    /// Atomically opens [sourceURL] with `O_RDONLY | O_NOFOLLOW`, validates via `fstat` that the open
+    /// descriptor is a regular file (`S_IFREG`) within [maxBytes], and streams it into [destinationURL]
+    /// in 64 KB chunks. Eliminates symlink TOCTOU races and works reliably with iOS File Providers.
     private static func copyFileWithSizeLimit(
         from sourceURL: URL,
         to destinationURL: URL,
         maxBytes: Int64,
         fileManager: FileManager
     ) throws -> Int64 {
-        let reader = try FileHandle(forReadingFrom: sourceURL)
+        let fd = sourceURL.withUnsafeFileSystemRepresentation { pathPtr -> Int32 in
+            guard let pathPtr else { return -1 }
+            return Darwin.open(pathPtr, O_RDONLY | O_NOFOLLOW)
+        }
+        guard fd >= 0 else {
+            throw NSError(
+                domain: "CustomSoundStorage",
+                code: 3,
+                userInfo: [NSLocalizedDescriptionKey: "Refused to open symlink or unreadable audio source"]
+            )
+        }
+        var st = stat()
+        guard Darwin.fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
+            Darwin.close(fd)
+            throw NSError(
+                domain: "CustomSoundStorage",
+                code: 4,
+                userInfo: [NSLocalizedDescriptionKey: "Audio source is not a regular file"]
+            )
+        }
+        if st.st_size > maxBytes {
+            Darwin.close(fd)
+            throw NSError(
+                domain: "CustomSoundStorage",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Audio file exceeds max size limit"]
+            )
+        }
+
+        let reader = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? reader.close() }
 
         guard fileManager.createFile(atPath: destinationURL.path, contents: nil) else {

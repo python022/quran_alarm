@@ -38,7 +38,7 @@ struct WirdConfigurationSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(" تحديد الورد القرآني")
+            Text("تحديد الورد القرآني")
                 .font(QuranTypography.cairo(15, weight: .semibold))
                 .foregroundColor(QuranColors.textPrimary)
 

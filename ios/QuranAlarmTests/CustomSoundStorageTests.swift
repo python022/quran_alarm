@@ -33,8 +33,9 @@ final class CustomSoundStorageTests: XCTestCase {
         )
         let result = try XCTUnwrap(imported)
         XCTAssertEqual(result.displayName, "long_adhan")
-        XCTAssertTrue(result.uriString.hasPrefix("custom://alarm_sound_"), "Imported URI must be container-independent")
+        XCTAssertTrue(result.uriString.hasPrefix("custom:///alarm_sound_"), "Imported URI must use empty-host custom:/// scheme")
         let copiedURL = try XCTUnwrap(result.copiedURL)
+        XCTAssertEqual(copiedURL.lastPathComponent, copiedURL.lastPathComponent.lowercased(), "Generated filename must be lowercase for case-sensitive iOS APFS")
         let cafURL = try XCTUnwrap(result.notificationCAFURL)
         XCTAssertTrue(FileManager.default.fileExists(atPath: copiedURL.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: cafURL.path))
@@ -185,15 +186,37 @@ final class CustomSoundStorageTests: XCTestCase {
             )
         )
 
-        // Reject symbolic links on import
+        // Reject symbolic links on import (atomic O_NOFOLLOW)
         let symlinkURL = sourceDir.appendingPathComponent("link_to_tone.wav")
-        try FileManager.default.createSymbolicLink(at: symlinkURL, withDestinationURL: wavURL)
+        try FileManager.default.createSymbolicLink(at: symlinkURL, withDestinationURL: validWav)
         XCTAssertNil(
             CustomSoundStorage.importAudio(
                 from: symlinkURL,
                 customSoundsDirOverride: customDir,
                 librarySoundsDirOverride: libSoundsDir
             )
+        )
+
+        // Reject unmanaged filenames inside custom_sounds via file:// URI
+        let unmanagedFile = customDir.appendingPathComponent("unmanaged.txt")
+        FileManager.default.createFile(atPath: unmanagedFile.path, contents: Data("x".utf8))
+        XCTAssertNil(
+            CustomSoundStorage.extractSafeCustomFileName(
+                from: unmanagedFile.absoluteString,
+                customSoundsDirOverride: customDir
+            )
+        )
+
+        // canonicalizeCustomSoundURI must reject untrusted URIs, preserve built-in presets, and upgrade legacy custom://
+        XCTAssertNil(CustomSoundStorage.canonicalizeCustomSoundURI("https://evil.example/sound.mp3"))
+        XCTAssertNil(CustomSoundStorage.canonicalizeCustomSoundURI("file:///etc/passwd"))
+        XCTAssertEqual(
+            CustomSoundStorage.canonicalizeCustomSoundURI(AlarmSoundPresets.uriAdhanFajr),
+            AlarmSoundPresets.uriAdhanFajr
+        )
+        XCTAssertEqual(
+            CustomSoundStorage.canonicalizeCustomSoundURI("custom://alarm_sound_abc123.m4a"),
+            "custom:///alarm_sound_abc123.m4a"
         )
     }
 

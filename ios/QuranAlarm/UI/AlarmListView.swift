@@ -46,14 +46,14 @@ public struct AlarmListView: View {
 
                         if let khatma = state.khatmaProgress {
                             WirdProgressCardView(
-                                title: " مسيرة ختمة القرآن الكريم",
+                                title: "مسيرة ختمة القرآن الكريم",
                                 badgeText: "\(Int(khatma.progressPercentage))% (صفحة \(khatma.currentStartPage) من 604)",
                                 progress: min(max(Double(khatma.progressPercentage) / 100.0, 0), 1),
                                 summary: khatma.forecastSummary
                             )
                         } else if let surahWird = state.surahWirdProgress {
                             WirdProgressCardView(
-                                title: " مسيرة الورد في سورة \(surahWird.surahName)",
+                                title: "مسيرة الورد في سورة \(surahWird.surahName)",
                                 badgeText: "\(Int(surahWird.progressPercentage))% (آية \(surahWird.currentStartAyah) من \(surahWird.totalAyahs))",
                                 progress: min(max(Double(surahWird.progressPercentage) / 100.0, 0), 1),
                                 summary: surahWird.forecastSummary

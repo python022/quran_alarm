@@ -114,7 +114,7 @@ internal fun WirdConfigurationSection(
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Text(
-                text = " تحديد الورد القرآني",
+                text = "تحديد الورد القرآني",
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 15.sp,
                 color = QuranColors.TextPrimary

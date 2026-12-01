@@ -181,4 +181,21 @@ final class IOSAlarmSchedulerTests: XCTestCase {
         XCTAssertTrue(scheduler.lastBudgetReport.hasUnscheduledAlarms)
         XCTAssertEqual(scheduler.lastBudgetReport.unscheduledAlarmIds.count, 2)
     }
+
+    func testEscapeRemindersUseTimeIntervalTriggersAndSofterReadingCadence() {
+        let center = MockUserNotificationCenter()
+        let scheduler = IOSAlarmSchedulerImpl(center: center, isUITestMode: false)
+        let alarm = AlarmItem(id: 33, hour: 5, minute: 0, isEnabled: true)
+
+        scheduler.scheduleSessionEscapeReminders(alarm, isReadingStage: false)
+        XCTAssertEqual(center.pendingRequests.count, IOSAlarmSchedulerImpl.escapeReminderOffsetsSeconds.count)
+        let firstRingingTrigger = center.pendingRequests["quran_alarm_33_escape_1"]?.trigger as? UNTimeIntervalNotificationTrigger
+        XCTAssertNotNil(firstRingingTrigger, "Escape reminders must use UNTimeIntervalNotificationTrigger for DST/clock safety")
+        XCTAssertEqual(firstRingingTrigger?.timeInterval, TimeInterval(IOSAlarmSchedulerImpl.escapeReminderOffsetsSeconds[0]))
+
+        scheduler.scheduleSessionEscapeReminders(alarm, isReadingStage: true)
+        XCTAssertEqual(center.pendingRequests.count, IOSAlarmSchedulerImpl.readingEscapeReminderOffsetsSeconds.count)
+        let firstReadingTrigger = center.pendingRequests["quran_alarm_33_escape_1"]?.trigger as? UNTimeIntervalNotificationTrigger
+        XCTAssertEqual(firstReadingTrigger?.timeInterval, TimeInterval(IOSAlarmSchedulerImpl.readingEscapeReminderOffsetsSeconds[0]))
+    }
 }

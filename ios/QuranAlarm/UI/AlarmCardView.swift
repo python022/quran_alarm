@@ -91,7 +91,7 @@ public struct AlarmCardView: View {
 
             // Full-width Golden Surah/Wird Badge
             GoldBadgeSurface {
-                Text(" \(AlarmUiFormatters.formatWirdCardSummary(alarm))")
+                Text(AlarmUiFormatters.formatWirdCardSummary(alarm))
                     .font(QuranTypography.cairo(12, weight: .medium))
                     .foregroundColor(alarm.isEnabled ? QuranColors.goldBadgeText : QuranColors.textMuted)
                     .lineLimit(1)
