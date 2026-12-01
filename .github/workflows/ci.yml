@@ -12,6 +12,8 @@ on:
       - 'gradlew'
       - 'gradlew.bat'
       - '.github/workflows/ci.yml'
+      - 'README.md'
+      - 'roadmap.md'
       - 'LICENSE'
   pull_request:
     branches: [ main ]
@@ -24,6 +26,8 @@ on:
       - 'gradlew'
       - 'gradlew.bat'
       - '.github/workflows/ci.yml'
+      - 'README.md'
+      - 'roadmap.md'
       - 'LICENSE'
   workflow_dispatch:
 
@@ -35,34 +39,57 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Verify Absolute Zero-Internet Permission & Zero Network APIs
+      - name: Verify Source Manifest Zero-Internet & Prohibited Permissions
         run: |
-          echo "Checking for any prohibited android.permission.INTERNET..."
-          if grep -rn "android.permission.INTERNET" app/src/main/AndroidManifest.xml 2>/dev/null; then
-            echo "ERROR: Violation detected! android.permission.INTERNET is strictly forbidden in Quran Alarm."
-            exit 1
-          fi
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
+          TOOLS_NS = "{http://schemas.android.com/tools}"
+          tree = ET.parse("app/src/main/AndroidManifest.xml")
+          root = tree.getroot()
+
+          prohibited_granted = {
+              "android.permission.INTERNET",
+              "android.permission.ACCESS_NETWORK_STATE",
+              "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+              "android.permission.BIND_ACCESSIBILITY_SERVICE",
+              "android.permission.BIND_DEVICE_ADMIN",
+          }
+          removed_internet = False
+          for elem in root.findall("uses-permission"):
+              name = elem.attrib.get(f"{ANDROID_NS}name", "")
+              node_op = elem.attrib.get(f"{TOOLS_NS}node", "")
+              if name == "android.permission.INTERNET" and node_op == "remove":
+                  removed_internet = True
+                  continue
+              if name == "android.permission.ACCESS_NETWORK_STATE" and node_op == "remove":
+                  continue
+              if name in prohibited_granted:
+                  raise SystemExit(f"ERROR: Prohibited permission granted in source manifest: {name}")
+
+          assert removed_internet, "Source AndroidManifest.xml must declare tools:node='remove' for android.permission.INTERNET"
+
+          manifest_text = open("app/src/main/AndroidManifest.xml", encoding="utf-8").read()
+          for forbidden_str in ["BIND_ACCESSIBILITY_SERVICE", "BIND_DEVICE_ADMIN"]:
+              if forbidden_str in manifest_text:
+                  raise SystemExit(f"ERROR: Prohibited service permission {forbidden_str} found in AndroidManifest.xml")
+          print("PASS: Source AndroidManifest.xml verified (Zero-Internet remove rule active, no prohibited permissions).")
+          PY
+
+      - name: Verify Zero Network APIs in Production Source
+        run: |
           echo "Checking for prohibited network APIs in production source..."
           if grep -rnE "HttpURLConnection|OkHttpClient|Retrofit|java\.net\.Socket|URL\(.*\)\.openStream|openConnection\(" app/src/main/ 2>/dev/null; then
             echo "ERROR: Violation detected! Network APIs are strictly forbidden in Quran Alarm."
             exit 1
           fi
-          echo "PASS: Zero-Internet permission and zero network APIs verified. App is 100% Air-Gapped."
-
-      - name: Verify Absence of Prohibited Dangerous Permissions
-        run: |
-          echo "Checking for prohibited dangerous permissions (Accessibility & Device Admin)..."
-          if grep -rn "BIND_ACCESSIBILITY_SERVICE\|BIND_DEVICE_ADMIN" app/src/ AndroidManifest.xml 2>/dev/null; then
-            echo "ERROR: Prohibited dangerous permission found!"
-            exit 1
-          else
-            echo "PASS: No dangerous or suspicious permissions found."
-          fi
+          echo "PASS: Zero network APIs verified in production source."
 
       - name: Verify Essential Repository Files
         run: |
           echo "Verifying presence of essential repository files..."
           test -f README.md || exit 1
+          test -f roadmap.md || exit 1
           test -f LICENSE || exit 1
           echo "PASS: Essential repository files are intact."
 
@@ -92,7 +119,38 @@ jobs:
       - name: Run Unit Tests, Lint & Release R8 Build
         run: |
           test -f "./gradlew" || { echo "ERROR: gradlew missing!"; exit 1; }
-          ./gradlew testDebugUnitTest lintDebug assembleRelease assembleDebugAndroidTest --stacktrace
+          ./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease assembleDebugAndroidTest --stacktrace
+
+      - name: Verify Merged Manifests Have Zero Network or Prohibited Permissions
+        run: |
+          python3 - <<'PY'
+          import glob
+          import xml.etree.ElementTree as ET
+          ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
+          manifests = glob.glob("app/build/intermediates/merged_manifests/**/AndroidManifest.xml", recursive=True)
+          assert manifests, "Expected at least one merged AndroidManifest.xml after build"
+          forbidden = {
+              "android.permission.INTERNET",
+              "android.permission.ACCESS_NETWORK_STATE",
+              "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+              "android.permission.BIND_ACCESSIBILITY_SERVICE",
+              "android.permission.BIND_DEVICE_ADMIN",
+          }
+          for path in manifests:
+              root = ET.parse(path).getroot()
+              for elem in root.iter():
+                  for attr_val in elem.attrib.values():
+                      if attr_val in forbidden:
+                          raise SystemExit(f"ERROR: Forbidden permission '{attr_val}' leaked into merged manifest {path}!")
+              categories = [
+                  c.attrib.get(f"{ANDROID_NS}name", "")
+                  for c in root.findall(".//activity/intent-filter/category")
+              ]
+              if "android.intent.category.LAUNCHER" not in categories:
+                  raise SystemExit(f"ERROR: Missing android.intent.category.LAUNCHER in merged manifest {path}!")
+              print(f"Verified clean merged manifest with LAUNCHER category: {path}")
+          print("PASS: All merged Debug/Release manifests are 100% free of INTERNET and prohibited permissions.")
+          PY
 
       - name: Upload Build APKs
         uses: actions/upload-artifact@v4

@@ -47,6 +47,7 @@ class QuranPageManagerTest {
     fun testConsecutive50PagesFlippingMemoryBoundedUnder120MB() = runBlocking {
         System.gc()
         val runtime = Runtime.getRuntime()
+        val baselineMemoryMb = (runtime.totalMemory() - runtime.freeMemory()) / (1024 * 1024)
 
         // Flip through 50 consecutive pages
         for (page in 1..50) {
@@ -64,11 +65,13 @@ class QuranPageManagerTest {
         val cachedPages = pageManager.getCachedPagesCount()
         assertTrue("Cache must evict older pages and hold <= 8 pages (was $cachedPages)", cachedPages in 1..8)
 
-        // Runtime memory check
-        val usedMemoryMb = (runtime.totalMemory() - runtime.freeMemory()) / (1024 * 1024)
+        // Trigger GC after flipping 50 pages so evicted bitmaps are collected before asserting retained heap growth
+        System.gc()
+        val afterMemoryMb = (runtime.totalMemory() - runtime.freeMemory()) / (1024 * 1024)
+        val retainedDeltaMb = (afterMemoryMb - baselineMemoryMb).coerceAtLeast(0L)
         assertTrue(
-            "Total used memory ($usedMemoryMb MB) must remain well under 120 MB success gate",
-            usedMemoryMb < 120
+            "Retained heap growth after 50 pages ($retainedDeltaMb MB; baseline=$baselineMemoryMb MB, after=$afterMemoryMb MB) must stay under 64 MB",
+            retainedDeltaMb < 64
         )
     }
 

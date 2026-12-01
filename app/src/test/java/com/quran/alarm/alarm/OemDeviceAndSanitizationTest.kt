@@ -46,14 +46,13 @@ class OemDeviceAndSanitizationTest {
     }
 
     @Test
-    fun openBatteryOptimizationSettings_launchesDirectRequestIgnoreDialogIntent() {
+    fun openBatteryOptimizationSettings_launchesPlayCompliantBatterySettingsScreen() {
         val app = RuntimeEnvironment.getApplication()
         OemDeviceHelper.openBatteryOptimizationSettings(app)
 
         val started = Shadows.shadowOf(app).nextStartedActivity
-        assertNotNull("Must launch direct battery optimization dialog", started)
-        assertEquals(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, started.action)
-        assertEquals("package:${app.packageName}", started.dataString)
+        assertNotNull("Must launch battery optimization settings screen", started)
+        assertEquals(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS, started.action)
     }
 
     @Test

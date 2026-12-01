@@ -4,7 +4,6 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
-import android.util.Log
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -48,6 +47,9 @@ class AlarmAlertActivity : ComponentActivity() {
     companion object {
         @Volatile
         var isActivityVisible: Boolean = false
+
+        @Volatile
+        var isActivityFocused: Boolean = false
 
         @Volatile
         var isDismissedOrSnoozedGlobally: Boolean = false
@@ -94,6 +96,32 @@ class AlarmAlertActivity : ComponentActivity() {
             )
         }
 
+        // If user returned directly from BootReceiver's ongoing MUSHAF_READING notification
+        // (without opening MainActivity), ensure the specialUse foreground service & Watchdog
+        // are running so BAL exemption and anti-bypass stay active on Android 10-15.
+        if (payload.alarmId >= 0 && !payload.isFreshTrigger && !AlarmForegroundService.isServiceRunning()) {
+            val persisted = runCatching {
+                AlarmSessionStore.fromContext(applicationContext).loadSession()
+            }.getOrNull()
+            if (persisted != null && persisted.active && persisted.alarmId == payload.alarmId &&
+                persisted.stage == AlarmSessionStore.STAGE_MUSHAF_READING
+            ) {
+                runCatching {
+                    val silenceIntent = AlarmAlertIntentFactory.buildSilenceServiceIntent(
+                        context = this,
+                        alarmId = persisted.alarmId,
+                        label = persisted.label,
+                        startPage = persisted.startPage,
+                        pageCount = persisted.pageCount,
+                        wirdSurahNumber = persisted.wirdSurahNumber,
+                        startAyah = persisted.startAyah,
+                        dailyAyahCount = persisted.dailyAyahCount
+                    )
+                    androidx.core.content.ContextCompat.startForegroundService(this, silenceIntent)
+                }
+            }
+        }
+
         setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 QuranAlarmTheme {
@@ -110,11 +138,16 @@ class AlarmAlertActivity : ComponentActivity() {
                             onNextStep = { viewModel.advanceToNextLineOrPage() },
                             onJumpToIncompletePage = { viewModel.goToFirstIncompletePage() },
                             onStartReading = {
-                                if (alarmId >= 0) {
-                                    AlarmForegroundService.isReadingSessionActiveGlobally = true
-                                }
                                 viewModel.startReadingWird()
                                 val stateSnapshot = viewModel.uiState.value
+                                if (alarmId >= 0) {
+                                    AlarmForegroundService.isAlarmRingingGlobally = false
+                                    AlarmForegroundService.isReadingSessionActiveGlobally = true
+                                    AlarmForegroundService.activeSessionAlarmId = alarmId
+                                }
+                                // Always deliver ACTION_SILENCE_RINGING unconditionally so the service
+                                // persists the reading stage once (preserving real volumeLevel/soundUri)
+                                // and transitions cleanly to specialUse FGS + Watchdog.
                                 runCatching {
                                     val silenceIntent = AlarmAlertIntentFactory.buildSilenceServiceIntent(
                                         context = this@AlarmAlertActivity,
@@ -126,7 +159,14 @@ class AlarmAlertActivity : ComponentActivity() {
                                         startAyah = stateSnapshot.startAyah,
                                         dailyAyahCount = stateSnapshot.dailyAyahCount
                                     )
-                                    startService(silenceIntent)
+                                    if (alarmId >= 0 && !AlarmForegroundService.isServiceRunning()) {
+                                        androidx.core.content.ContextCompat.startForegroundService(
+                                            this@AlarmAlertActivity,
+                                            silenceIntent
+                                        )
+                                    } else {
+                                        startService(silenceIntent)
+                                    }
                                 }
                             },
                             onSnooze = {
@@ -294,48 +334,42 @@ class AlarmAlertActivity : ComponentActivity() {
         super.onResume()
         isActivityVisible = true
         setupImmersiveStickyMode()
-        if (AlarmForegroundService.isSessionLockActive() || alarmId < 0) {
-            runCatching {
-                startService(
-                    Intent(this, AlarmForegroundService::class.java).apply {
-                        action = AlarmForegroundService.ACTION_ALERT_VISIBLE
-                    }
-                )
-            }
-        }
     }
 
     override fun onPause() {
         super.onPause()
         isActivityVisible = false
+        isActivityFocused = false
         if (!isChangingConfigurations && shouldRelaunchToFront()) {
-            relaunchToFront()
+            relaunchToFront(force = false)
         }
     }
 
     override fun onStop() {
         super.onStop()
         isActivityVisible = false
+        isActivityFocused = false
         if (!isChangingConfigurations) {
             if (alarmId < 0 && !isDismissedOrSnoozed) {
                 isDismissedOrSnoozed = true
                 stopAlarmService()
                 finish()
             } else if (shouldRelaunchToFront()) {
-                relaunchToFront()
+                relaunchToFront(force = true)
             }
         }
     }
 
     override fun onDestroy() {
         isActivityVisible = false
+        isActivityFocused = false
         super.onDestroy()
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (shouldRelaunchToFront()) {
-            relaunchToFront()
+            relaunchToFront(force = false)
         }
     }
 
@@ -347,13 +381,12 @@ class AlarmAlertActivity : ComponentActivity() {
     }
 
     private fun stopAlarmService() {
-        AlarmForegroundService.isAlarmRingingGlobally = false
-        AlarmForegroundService.isReadingSessionActiveGlobally = false
-        runCatching {
-            val stopIntent = Intent(this, AlarmForegroundService::class.java).apply {
-                action = AlarmForegroundService.ACTION_STOP_ALARM
+        if (alarmId >= 0) {
+            AlarmForegroundService.clearActiveSession(this)
+        } else {
+            runCatching {
+                stopService(Intent(this, AlarmForegroundService::class.java))
             }
-            startService(stopIntent)
         }
     }
 
@@ -364,36 +397,49 @@ class AlarmAlertActivity : ComponentActivity() {
             AlarmForegroundService.isSessionLockActive() &&
             !OemDeviceHelper.isPhoneCallActive(this)
 
-    private fun relaunchToFront() {
+    private fun relaunchToFront(force: Boolean = false) {
         if (!shouldRelaunchToFront()) return
         val now = SystemClock.elapsedRealtime()
-        if (now - lastRelaunchTimestampMs < 600L) return
+        if (!force && now - lastRelaunchTimestampMs < 250L) return
         lastRelaunchTimestampMs = now
         val stateSnapshot = viewModel.uiState.value
-        try {
-            val intent = AlarmAlertIntentFactory.buildAlertIntent(
-                context = this,
-                alarmId = alarmId,
-                label = alarmLabel,
-                targetPage = startPage,
-                startPage = startPage,
-                pageCount = pageCount,
-                isSnoozeEnabled = stateSnapshot.isSnoozeEnabled,
-                isFreshTrigger = false,
-                reorderToFront = true,
-                wirdSurahNumber = stateSnapshot.wirdSurahNumber,
-                startAyah = stateSnapshot.startAyah,
-                dailyAyahCount = stateSnapshot.dailyAyahCount
-            )
-            startActivity(intent)
-        } catch (t: Throwable) {
-            Log.e("AlarmAlertActivity", "relaunchToFront error: ${t.message}")
-        }
+        val intent = AlarmAlertIntentFactory.buildAlertIntent(
+            context = this,
+            alarmId = alarmId,
+            label = alarmLabel,
+            targetPage = startPage,
+            startPage = startPage,
+            pageCount = pageCount,
+            isSnoozeEnabled = stateSnapshot.isSnoozeEnabled,
+            isFreshTrigger = false,
+            reorderToFront = true,
+            wirdSurahNumber = stateSnapshot.wirdSurahNumber,
+            startAyah = stateSnapshot.startAyah,
+            dailyAyahCount = stateSnapshot.dailyAyahCount
+        )
+        AlarmAlertIntentFactory.launchActivityWithBalFallback(
+            context = this,
+            alertIntent = intent,
+            pendingIntentRequestCode = alarmId + 450_000
+        )
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus && !isDismissedOrSnoozed && !isDismissedOrSnoozedGlobally) {
+        isActivityFocused = hasFocus
+        if (hasFocus) {
+            isActivityVisible = true
+            setupImmersiveStickyMode()
+            if (AlarmForegroundService.isServiceCurrentlyRinging() || alarmId < 0) {
+                runCatching {
+                    startService(
+                        Intent(this, AlarmForegroundService::class.java).apply {
+                            action = AlarmForegroundService.ACTION_ALERT_VISIBLE
+                        }
+                    )
+                }
+            }
+        } else if (!isDismissedOrSnoozed && !isDismissedOrSnoozedGlobally) {
             val controller = WindowCompat.getInsetsController(window, window.decorView)
             controller.hide(WindowInsetsCompat.Type.systemBars())
         }

@@ -67,8 +67,7 @@ data class DeviceReadinessStatus(
     val needsAttention: Boolean
         get() = !isNotificationsGranted ||
             !isOverlayGranted ||
-            !isFullScreenIntentGranted ||
-            !isBatteryOptimizationIgnored
+            !isFullScreenIntentGranted
 }
 
 object OemDeviceHelper {
@@ -133,12 +132,8 @@ object OemDeviceHelper {
 
     fun openBatteryOptimizationSettings(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val directPrompt = Intent(
-                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                Uri.parse("package:${context.packageName}")
-            )
-            if (launchSafe(context, directPrompt)) return
-            launchSafe(context, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            if (launchSafe(context, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))) return
+            openAppDetailsSettings(context)
         } else {
             launchSafe(context, Intent(Settings.ACTION_SETTINGS))
         }
