@@ -2,6 +2,7 @@ package com.quran.alarm
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -26,6 +27,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import com.quran.alarm.alarm.data.device.OemDeviceHelper
 import com.quran.alarm.alarm.data.repository.AlarmRepositoryImpl
 import com.quran.alarm.alarm.data.scheduler.AlarmSchedulerImpl
+import com.quran.alarm.alarm.data.storage.AlarmSessionStore
+import com.quran.alarm.alarm.service.AlarmAlertIntentFactory
+import com.quran.alarm.alarm.service.AlarmForegroundService
 import com.quran.alarm.alarm.ui.viewmodel.AlarmViewModel
 import com.quran.alarm.alarm.ui.viewmodel.AlarmViewModelFactory
 import com.quran.alarm.ui.components.AddEditAlarmScreen
@@ -137,6 +141,56 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        val persistedSession = runCatching {
+            AlarmSessionStore.fromContext(applicationContext).loadSession()
+        }.getOrNull()
+        if (persistedSession != null && persistedSession.active && persistedSession.alarmId >= 0) {
+            val backingAlarmExists = runCatching {
+                AlarmRepositoryImpl(applicationContext).getAlarmById(persistedSession.alarmId) != null
+            }.getOrDefault(true)
+            if (!backingAlarmExists) {
+                AlarmForegroundService.clearActiveSession(applicationContext)
+            } else {
+                AlarmForegroundService.activeSessionAlarmId = persistedSession.alarmId
+                if (persistedSession.stage == AlarmSessionStore.STAGE_MUSHAF_READING) {
+                    AlarmForegroundService.isReadingSessionActiveGlobally = true
+                    AlarmForegroundService.isAlarmRingingGlobally = false
+                } else {
+                    AlarmForegroundService.isAlarmRingingGlobally = true
+                    AlarmForegroundService.isReadingSessionActiveGlobally = false
+                }
+                if (!AlarmForegroundService.isServiceRunning()) {
+                    runCatching {
+                        androidx.core.content.ContextCompat.startForegroundService(
+                            applicationContext,
+                            Intent(applicationContext, AlarmForegroundService::class.java).apply {
+                                action = AlarmForegroundService.ACTION_RESTORE_SESSION
+                            }
+                        )
+                    }
+                }
+                runCatching {
+                    startActivity(
+                        AlarmAlertIntentFactory.buildAlertIntent(
+                            context = this,
+                            alarmId = persistedSession.alarmId,
+                            label = persistedSession.label,
+                            targetPage = persistedSession.startPage,
+                            startPage = persistedSession.startPage,
+                            pageCount = persistedSession.pageCount,
+                            isSnoozeEnabled = true,
+                            isFreshTrigger = false,
+                            reorderToFront = true,
+                            wirdSurahNumber = persistedSession.wirdSurahNumber,
+                            startAyah = persistedSession.startAyah,
+                            dailyAyahCount = persistedSession.dailyAyahCount
+                        )
+                    )
+                }
+                return
+            }
+        }
+
         if (hasResumedOnce) {
             viewModel.loadAlarms()
         } else {

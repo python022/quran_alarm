@@ -1,8 +1,22 @@
 package com.quran.alarm.alarm.receiver
 
+import android.content.Intent
+
 /**
- * Separate BroadcastReceiver (without RECEIVE_BOOT_COMPLETED permission restriction)
- * that handles app updates and clock/timezone changes using [BootReceiver.onReceive] directly
- * so `goAsync()` operates properly on the system-registered receiver instance.
+ * Separate BroadcastReceiver that handles app updates and system clock/timezone changes.
+ * Strictly accepts ONLY kernel-protected system broadcasts (`MY_PACKAGE_REPLACED`, `TIME_SET`,
+ * `TIMEZONE_CHANGED`), rejecting boot/quickboot intents from third-party callers.
  */
-class TimeAndPackageChangeReceiver : BootReceiver()
+class TimeAndPackageChangeReceiver : BootReceiver() {
+
+    companion object {
+        val PACKAGE_AND_TIME_ACTIONS = setOf(
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED
+        )
+    }
+
+    override val acceptedActions: Set<String>
+        get() = PACKAGE_AND_TIME_ACTIONS
+}

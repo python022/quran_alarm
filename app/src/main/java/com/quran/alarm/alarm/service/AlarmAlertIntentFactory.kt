@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.util.Log
+import com.quran.alarm.alarm.data.storage.PersistedAlarmSession
 import com.quran.alarm.alarm.domain.model.AlarmItem
 import com.quran.alarm.alarm.domain.model.QuranStructure
 import com.quran.alarm.ui.AlarmAlertActivity
@@ -207,32 +208,65 @@ object AlarmAlertIntentFactory {
         }
     }
 
+    fun fromPersistedSession(session: PersistedAlarmSession): AlarmAlertPayload = AlarmAlertPayload(
+        alarmId = session.alarmId,
+        label = sanitizeLabel(session.label),
+        targetPage = session.startPage.coerceIn(1, 604),
+        startPage = session.startPage.coerceIn(1, 604),
+        pageCount = session.pageCount.coerceIn(1, 604),
+        volumeLevel = session.volumeLevel.coerceIn(1, 100),
+        isVibrate = session.isVibrate,
+        soundUri = session.soundUri,
+        isSnoozeTrigger = false,
+        isSnoozeEnabled = true,
+        isFreshTrigger = false,
+        wirdSurahNumber = session.wirdSurahNumber,
+        startAyah = session.startAyah,
+        dailyAyahCount = session.dailyAyahCount
+    )
+
+    /**
+     * Launches [AlarmAlertActivity] using a Background-Activity-Launch (BAL) compliant path.
+     *
+     * On Android 10–15 (`targetSdk = 35`), direct `context.startActivity()` from a BroadcastReceiver
+     * or background Service is silently dropped by ActivityTaskManager WITHOUT throwing an exception.
+     * Therefore we send a `PendingIntent` with `MODE_BACKGROUND_ACTIVITY_START_ALLOWED` (API 34+) as
+     * the primary launch path and fall back to direct `startActivity()` only if `PendingIntent.send()`
+     * throws.
+     */
     fun launchActivityWithBalFallback(
         context: Context,
         alertIntent: Intent,
         pendingIntentRequestCode: Int
     ) {
-        try {
-            context.startActivity(alertIntent)
-        } catch (t: Throwable) {
-            Log.w("AlarmAlertIntentFactory", "Direct activity launch failed, trying PendingIntent BAL: ${t.message}")
+        val launchedViaPendingIntent = runCatching {
+            val pi = PendingIntent.getActivity(
+                context,
+                pendingIntentRequestCode,
+                alertIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val options = ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                    .toBundle()
+                pi.send(context, 0, null, null, null, null, options)
+            } else {
+                pi.send()
+            }
+            true
+        }.getOrElse { t ->
+            Log.w("AlarmAlertIntentFactory", "PendingIntent BAL launch failed, falling back to startActivity: ${t.message}")
+            false
+        }
+
+        if (!launchedViaPendingIntent) {
             runCatching {
-                val pi = PendingIntent.getActivity(
-                    context,
-                    pendingIntentRequestCode,
-                    alertIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    val options = ActivityOptions.makeBasic()
-                        .setPendingIntentBackgroundActivityStartMode(
-                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
-                        )
-                        .toBundle()
-                    pi.send(context, 0, null, null, null, null, options)
-                } else {
-                    pi.send()
-                }
+                context.startActivity(alertIntent)
+            }.onFailure { t ->
+                Log.e("AlarmAlertIntentFactory", "Fallback startActivity failed: ${t.message}")
             }
         }
     }

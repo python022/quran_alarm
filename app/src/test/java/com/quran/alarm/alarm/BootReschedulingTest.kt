@@ -1,25 +1,32 @@
 package com.quran.alarm.alarm
 
+import android.content.Intent
 import com.quran.alarm.alarm.domain.model.AlarmItem
 import com.quran.alarm.alarm.domain.repository.AlarmRepository
 import com.quran.alarm.alarm.domain.scheduler.AlarmScheduler
 import com.quran.alarm.alarm.receiver.BootReceiver
 import com.quran.alarm.alarm.receiver.TimeAndPackageChangeReceiver
-import android.content.Intent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.Executor
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class BootReschedulingTest {
+
+    @Before
+    fun setUp() {
+        BootReceiver.resetQuickBootGuardForTesting()
+    }
 
     private class TestAlarmRepository : AlarmRepository {
         val storage = mutableMapOf<Int, AlarmItem>()
@@ -54,6 +61,8 @@ class BootReschedulingTest {
             scheduledAlarms.removeAll { it.id == alarmId }
         }
     }
+
+    private val directExecutor = Executor { it.run() }
 
     @Test
     fun oneShotAlarm_isOneShotExpired_detectsElapsedTime() {
@@ -92,7 +101,7 @@ class BootReschedulingTest {
     }
 
     @Test
-    fun verifyBootPermissionInManifest() {
+    fun verifyBootPermissionAndReceiverDeclarationsInManifest() {
         val manifestFile = listOf(
             File("app/src/main/AndroidManifest.xml"),
             File("src/main/AndroidManifest.xml")
@@ -101,11 +110,14 @@ class BootReschedulingTest {
         val content = manifestFile!!.readText()
         assertTrue("RECEIVE_BOOT_COMPLETED must be declared", content.contains("RECEIVE_BOOT_COMPLETED"))
         assertTrue("USE_EXACT_ALARM must be declared", content.contains("USE_EXACT_ALARM"))
-        assertTrue("REQUEST_IGNORE_BATTERY_OPTIMIZATIONS must be declared", content.contains("REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"))
+        assertFalse("REQUEST_IGNORE_BATTERY_OPTIMIZATIONS must not be declared", content.contains("REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"))
+        assertFalse(
+            "BootReceiver tag must not declare android:permission=\"RECEIVE_BOOT_COMPLETED\" broadcaster gate",
+            content.contains("android:permission=\"android.permission.RECEIVE_BOOT_COMPLETED\"")
+        )
         assertTrue("BootReceiver must be declared", content.contains("BootReceiver"))
         assertTrue("TimeAndPackageChangeReceiver must be declared", content.contains("TimeAndPackageChangeReceiver"))
         assertTrue("HTC quickboot action must be declared", content.contains("com.htc.intent.action.QUICKBOOT_POWERON"))
-        assertTrue("BootReceiver must require RECEIVE_BOOT_COMPLETED permission", content.contains("android:permission=\"android.permission.RECEIVE_BOOT_COMPLETED\""))
         assertTrue("directBootAware must be set on BootReceiver", content.contains("android:directBootAware=\"true\""))
         val normalized = content.replace("\r\n", "\n")
         assertTrue("AlarmReceiver must be directBootAware for locked ringing", normalized.contains("AlarmReceiver\"\n            android:directBootAware=\"true\""))
@@ -118,7 +130,6 @@ class BootReschedulingTest {
         val scheduler = TestAlarmScheduler()
 
         val pastTime = System.currentTimeMillis() - 3600_000L
-        // One-shot alarm whose trigger expired while phone was off
         val expiredOneShot = AlarmItem(
             id = 99,
             hour = 5,
@@ -136,9 +147,7 @@ class BootReschedulingTest {
 
         receiver.rescheduleAllAlarms(RuntimeEnvironment.getApplication())
 
-        // Must NOT be scheduled!
         assertTrue(scheduler.scheduledAlarms.none { it.id == 99 })
-        // Must be saved as isEnabled = false
         val saved = repo.getAlarmById(99)
         assertNotNull(saved)
         assertFalse(saved!!.isEnabled)
@@ -149,7 +158,6 @@ class BootReschedulingTest {
         val repo = TestAlarmRepository()
         val scheduler = TestAlarmScheduler()
 
-        // One-shot alarm without explicitTriggerMillis (legacy/cleared) scheduled for an earlier hour (i.e., tomorrow)
         val now = java.util.Calendar.getInstance()
         val earlierHour = (now.get(java.util.Calendar.HOUR_OF_DAY) + 23) % 24
         val overnightAlarm = AlarmItem(
@@ -204,7 +212,7 @@ class BootReschedulingTest {
     }
 
     @Test
-    fun timeAndPackageChangeReceiver_inheritsBootReceiver_andRecalculatesOnTimeChanged() {
+    fun timeAndPackageChangeReceiver_isolatesActions_andRejectsSpoofedBootOrQuickbootIntents() {
         assertTrue(
             "TimeAndPackageChangeReceiver must inherit BootReceiver so goAsync() works on the active receiver",
             BootReceiver::class.java.isAssignableFrom(TimeAndPackageChangeReceiver::class.java)
@@ -222,15 +230,37 @@ class BootReschedulingTest {
         )
         repo.saveAlarm(repeating)
 
-        val receiver = TimeAndPackageChangeReceiver().apply {
+        val timeReceiver = TimeAndPackageChangeReceiver().apply {
             repositoryProvider = { repo }
             schedulerProvider = { scheduler }
+            backgroundExecutor = directExecutor
         }
-        receiver.onReceive(RuntimeEnvironment.getApplication(), Intent(Intent.ACTION_TIME_CHANGED))
 
-        assertTrue(scheduler.scheduledAlarms.any { it.id == 106 })
+        // Spoofed boot/quickboot intents sent explicitly to TimeAndPackageChangeReceiver MUST be rejected
+        timeReceiver.onReceive(RuntimeEnvironment.getApplication(), Intent(Intent.ACTION_BOOT_COMPLETED))
+        timeReceiver.onReceive(RuntimeEnvironment.getApplication(), Intent(BootReceiver.ACTION_QUICKBOOT_POWERON))
+        assertTrue("TimeAndPackageChangeReceiver must reject boot/quickboot actions", scheduler.scheduledAlarms.isEmpty())
+
+        // Legitimate TIME_SET broadcast recalculates repeating triggers
+        timeReceiver.onReceive(RuntimeEnvironment.getApplication(), Intent(Intent.ACTION_TIME_CHANGED))
+        assertEquals(1, scheduler.scheduledAlarms.size)
         val saved = repo.getAlarmById(106)!!
         assertEquals(repeating.copy(explicitTriggerMillis = null).getNextTriggerMillis(), saved.explicitTriggerMillis)
+
+        // BootReceiver rejects TIME_SET and deduplicates repeated QUICKBOOT_POWERON floods
+        val bootScheduler = TestAlarmScheduler()
+        val bootReceiver = BootReceiver().apply {
+            repositoryProvider = { repo }
+            schedulerProvider = { bootScheduler }
+            backgroundExecutor = directExecutor
+        }
+        bootReceiver.onReceive(RuntimeEnvironment.getApplication(), Intent(Intent.ACTION_TIME_CHANGED))
+        assertTrue("BootReceiver must reject TIME_SET action", bootScheduler.scheduledAlarms.isEmpty())
+
+        bootReceiver.onReceive(RuntimeEnvironment.getApplication(), Intent(BootReceiver.ACTION_QUICKBOOT_POWERON))
+        assertEquals(1, bootScheduler.scheduledAlarms.size)
+        bootReceiver.onReceive(RuntimeEnvironment.getApplication(), Intent(BootReceiver.ACTION_QUICKBOOT_POWERON))
+        assertEquals("Duplicate QUICKBOOT_POWERON within same boot cycle must be ignored", 1, bootScheduler.scheduledAlarms.size)
     }
 
     @Test
