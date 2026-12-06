@@ -13,9 +13,13 @@ public struct AlarmCardView: View {
     }
 
     public var body: some View {
+        let nowMillis = AlarmItem.currentMillis()
+        let displaySlot = alarm.isMultiTimeGroup
+            ? alarm.getNextScheduledSlot(fromMillis: nowMillis)
+            : alarm.effectiveDailyTimes[0]
         let hasActiveSnooze = alarm.isEnabled
             && alarm.snoozeTriggerMillis != nil
-            && (alarm.snoozeTriggerMillis ?? 0) > AlarmItem.currentMillis()
+            && (alarm.snoozeTriggerMillis ?? 0) > nowMillis
         let rawSoundTitle = alarm.soundTitle ?? AlarmSoundPresets.getTitleForUri(alarm.soundUri)
         let compactSoundTitle = AlarmUiFormatters.formatCompactSoundTitle(rawSoundTitle)
 
@@ -23,13 +27,13 @@ public struct AlarmCardView: View {
             // Top Row: LTR time + AM/PM + Wird type pill + Toggle
             HStack(alignment: .center, spacing: 8) {
                 HStack(alignment: .center, spacing: 8) {
-                    Text(AlarmUiFormatters.formatDigits12HourPadded(hour24: alarm.hour, minute: alarm.minute))
+                    Text(AlarmUiFormatters.formatDigits12HourPadded(hour24: displaySlot.hour, minute: displaySlot.minute))
                         .font(QuranTypography.cairo(32, weight: .bold))
                         .foregroundColor(alarm.isEnabled ? QuranColors.textPrimary : QuranColors.textMuted)
                         .lineLimit(1)
                         .environment(\.layoutDirection, .leftToRight)
 
-                    Text(AlarmUiFormatters.getPeriodLabel(alarm.hour))
+                    Text(AlarmUiFormatters.getPeriodLabel(displaySlot.hour))
                         .font(QuranTypography.cairo(15, weight: .semibold))
                         .foregroundColor(alarm.isEnabled ? QuranColors.textSecondary : QuranColors.textMuted)
                         .lineLimit(1)
@@ -63,6 +67,39 @@ public struct AlarmCardView: View {
                 .labelsHidden()
                 .toggleStyle(QuranSwitchToggleStyle())
                 .accessibilityIdentifier("alarm_toggle_\(alarm.id)")
+            }
+
+            if alarm.isMultiTimeGroup {
+                FlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+                    Text(AlarmUiFormatters.formatDailySessionsCount(alarm.activeDailySessionsCount))
+                        .font(QuranTypography.cairo(11, weight: .semibold))
+                        .foregroundColor(alarm.isEnabled ? QuranColors.goldBadgeText : QuranColors.textMuted)
+                        .lineLimit(1)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(QuranColors.goldBadgeBg)
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(QuranColors.goldBadgeBorder, lineWidth: 1))
+
+                    ForEach(Array(alarm.effectiveDailyTimes.enumerated()), id: \.offset) { _, slot in
+                        let isNext = alarm.isEnabled && slot.isEnabled && slot.minutesOfDay == displaySlot.minutesOfDay
+                        let bg = isNext ? QuranColors.activePillBg : (slot.isEnabled ? QuranColors.bgElevated : QuranColors.bgPrimary.opacity(0.55))
+                        let border = isNext ? QuranColors.activePillBorder : (slot.isEnabled ? QuranColors.borderSubtle : QuranColors.borderSubtle.opacity(0.4))
+                        let fg: Color = (!alarm.isEnabled || !slot.isEnabled)
+                            ? QuranColors.textMuted
+                            : (isNext ? QuranColors.activePillText : QuranColors.textSecondary)
+
+                        Text(AlarmUiFormatters.formatDailySlotChip(slot))
+                            .font(QuranTypography.cairo(11, weight: isNext ? .semibold : .medium))
+                            .foregroundColor(fg)
+                            .lineLimit(1)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(bg)
+                            .clipShape(Capsule())
+                            .overlay(Capsule().stroke(border, lineWidth: 1))
+                    }
+                }
             }
 
             // Repeat days & label (+ optional active snooze badge)

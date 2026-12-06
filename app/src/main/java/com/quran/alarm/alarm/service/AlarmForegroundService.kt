@@ -93,7 +93,7 @@ class AlarmForegroundService : Service() {
                     CHANNEL_NAME,
                     NotificationManager.IMPORTANCE_HIGH
                 ).apply {
-                    description = "قناة إشعارات رنين منبه القرآن الكريم فائقة الأولوية"
+                    description = "إشعارات رنين منبه القرآن الكريم"
                     setBypassDnd(true)
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                     enableVibration(true)
@@ -104,7 +104,7 @@ class AlarmForegroundService : Service() {
                     CHANNEL_ONGOING_NAME,
                     NotificationManager.IMPORTANCE_LOW
                 ).apply {
-                    description = "إشعار صامت عند فتح شاشة المنبه أو أثناء قراءة الورد"
+                    description = "إشعار صامت أثناء فتح شاشة المنبه أو قراءة الورد"
                     lockscreenVisibility = Notification.VISIBILITY_PRIVATE
                     enableVibration(false)
                     setSound(null, null)
@@ -142,7 +142,7 @@ class AlarmForegroundService : Service() {
                 alertIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            val title = if (isReading) "قراءة الورد القرآني جارية" else "منبه القرآن الكريم"
+            val title = if (isReading) "جاري قراءة الورد" else "منبه القرآن الكريم"
             val text = if (isReading) {
                 "${payload.label} - صفحة ${payload.startPage} إلى $endPage"
             } else {
@@ -189,6 +189,7 @@ class AlarmForegroundService : Service() {
     private val serviceScope = CoroutineScope(Dispatchers.Main + serviceJob)
     private var isAlarmRinging = false
     private var isSessionActive = false
+    private var isInForeground = false
     private var isAudioDeferredByCall = false
     private var activeSoundUri: String? = null
     private var activeVolumeLevel: Int = 100
@@ -223,12 +224,17 @@ class AlarmForegroundService : Service() {
                         isReading = !isAlarmRinging && payload.alarmId >= 0,
                         silentOngoing = true
                     )
-                    getSystemService(NotificationManager::class.java)
-                        ?.notify(NOTIFICATION_ID, silentNotification)
+                    if (!isInForeground) {
+                        startForegroundCompat(silentNotification)
+                    } else {
+                        getSystemService(NotificationManager::class.java)
+                            ?.notify(NOTIFICATION_ID, silentNotification)
+                    }
                     return if (isSessionActive) START_STICKY else START_NOT_STICKY
                 }
                 if (!isSessionActive) {
-                    stopSelf()
+                    ensureForegroundForStop()
+                    stopAlarmAndSelf()
                     return START_NOT_STICKY
                 }
                 return START_STICKY
@@ -247,6 +253,7 @@ class AlarmForegroundService : Service() {
                 if (parsedPayload.alarmId < 0) {
                     if (!isSessionLockActive()) {
                         isSessionActive = false
+                        ensureForegroundForStop()
                         stopAlarmAndSelf()
                     }
                     return if (isSessionLockActive()) START_STICKY else START_NOT_STICKY
@@ -264,7 +271,7 @@ class AlarmForegroundService : Service() {
                     startAyah = parsedPayload.startAyah,
                     dailyAyahCount = parsedPayload.dailyAyahCount
                 )
-                val resolvedPayload = sessionStore.loadSession()?.toPayload() ?: parsedPayload
+                val resolvedPayload = sessionStore.loadSession()?.toAlertPayload() ?: parsedPayload
                 activePayload = resolvedPayload
 
                 val readingNotification = buildServiceNotification(
@@ -273,8 +280,12 @@ class AlarmForegroundService : Service() {
                     isReading = true,
                     silentOngoing = true
                 )
-                getSystemService(NotificationManager::class.java)
-                    ?.notify(NOTIFICATION_ID, readingNotification)
+                if (!isInForeground) {
+                    startForegroundCompat(readingNotification)
+                } else {
+                    getSystemService(NotificationManager::class.java)
+                        ?.notify(NOTIFICATION_ID, readingNotification)
+                }
 
                 ensureWatchdogRunning(resolvedPayload)
                 return START_STICKY
@@ -291,6 +302,7 @@ class AlarmForegroundService : Service() {
                 watchdogJob?.cancel()
                 watchdogJob = null
                 pauseRingingOutputs()
+                ensureForegroundForStop()
                 stopAlarmAndSelf()
                 return START_NOT_STICKY
             }
@@ -299,9 +311,11 @@ class AlarmForegroundService : Service() {
                 val alarmId = payload.alarmId
                 if (alarmId == AlarmAlertIntentFactory.INVALID_ALARM_ID) {
                     if (!isSessionActive) {
+                        ensureForegroundForStop()
                         stopAlarmAndSelf()
                         return START_NOT_STICKY
                     }
+                    ensureForegroundForActiveSession()
                     return START_STICKY
                 }
 
@@ -314,10 +328,12 @@ class AlarmForegroundService : Service() {
                     currentSessionId != alarmId
                 ) {
                     // Preserve active alarm/reading session and defer the colliding alarm
+                    ensureForegroundForActiveSession()
                     deferCollidingAlarm(alarmId)
                     return START_STICKY
                 }
                 if (isPreview && isSessionLockActive() && currentSessionId != null && currentSessionId >= 0) {
+                    ensureForegroundForActiveSession()
                     return START_STICKY
                 }
 
@@ -392,7 +408,7 @@ class AlarmForegroundService : Service() {
     private fun handleRestoreSession(): Int {
         val restored = sessionStore.loadSession()
         if (restored != null && restored.alarmId >= 0) {
-            val payload = restored.toPayload()
+            val payload = restored.toAlertPayload()
             activeSessionAlarmId = restored.alarmId
             activeSoundUri = restored.soundUri
             activeVolumeLevel = restored.volumeLevel
@@ -436,7 +452,8 @@ class AlarmForegroundService : Service() {
             ensureWatchdogRunning(payload)
             return START_STICKY
         }
-        stopSelf()
+        ensureForegroundForStop()
+        stopAlarmAndSelf()
         return START_NOT_STICKY
     }
 
@@ -480,7 +497,7 @@ class AlarmForegroundService : Service() {
 
     private fun startWatchdog(payload: AlarmAlertPayload): Job {
         return serviceScope.launch {
-            var relaunchBackoffMs = 1000L
+            var relaunchBackoffMs = 500L
             var consecutiveInvisibleAttempts = 0
             var lastWakeLockRenewMs = System.currentTimeMillis()
             while (isSessionActive && isSessionLockActive()) {
@@ -511,20 +528,27 @@ class AlarmForegroundService : Service() {
                         !AlarmAlertActivity.isDismissedOrSnoozedGlobally &&
                         !callActive
                     ) {
-                        if (consecutiveInvisibleAttempts < 20) {
-                            launchAlarmActivity(payload)
-                            consecutiveInvisibleAttempts++
-                            relaunchBackoffMs = (relaunchBackoffMs * 2).coerceAtMost(15_000L)
-                        } else if (isAlarmRinging) {
-                            relaunchBackoffMs = 30_000L
-                        } else {
-                            break
+                        val currentPayload = activePayload ?: payload
+                        launchAlarmActivity(currentPayload)
+                        consecutiveInvisibleAttempts++
+                        // Periodically re-post FullScreenIntent notification to break past OEM/Home STOP_APP_SWITCHES
+                        if (consecutiveInvisibleAttempts % 3 == 0) {
+                            val recoveryNotification = buildServiceNotification(
+                                context = this@AlarmForegroundService,
+                                payload = currentPayload,
+                                isReading = !isAlarmRinging,
+                                silentOngoing = false
+                            )
+                            getSystemService(NotificationManager::class.java)
+                                ?.notify(NOTIFICATION_ID, recoveryNotification)
                         }
+                        // Cap backoff tightly at 2s and NEVER break out of watchdog while session lock is active
+                        relaunchBackoffMs = (relaunchBackoffMs * 2).coerceAtMost(2_000L)
                     } else if (!callActive) {
                         consecutiveInvisibleAttempts = 0
-                        relaunchBackoffMs = 1000L
+                        relaunchBackoffMs = 500L
                     } else {
-                        relaunchBackoffMs = 2000L
+                        relaunchBackoffMs = 2_000L
                     }
                 } catch (t: Throwable) {
                     Log.e("AlarmForegroundService", "Watchdog loop safe catch: ${t.message}")
@@ -629,22 +653,37 @@ class AlarmForegroundService : Service() {
             silentOngoing = true
         )
 
-    private fun PersistedAlarmSession.toPayload(): AlarmAlertPayload = AlarmAlertPayload(
-        alarmId = alarmId,
-        label = label,
-        targetPage = startPage,
-        startPage = startPage,
-        pageCount = pageCount,
-        volumeLevel = volumeLevel,
-        isVibrate = isVibrate,
-        soundUri = soundUri,
-        isSnoozeTrigger = false,
-        isSnoozeEnabled = true,
-        isFreshTrigger = false,
-        wirdSurahNumber = wirdSurahNumber,
-        startAyah = startAyah,
-        dailyAyahCount = dailyAyahCount
-    )
+    private fun buildMinimalSilentNotification(): Notification {
+        return NotificationCompat.Builder(this, CHANNEL_ONGOING_ID)
+            .setSmallIcon(R.drawable.ic_stat_quran_alarm)
+            .setContentTitle("منبه القرآن الكريم")
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setSilent(true)
+            .build()
+    }
+
+    private fun ensureForegroundForStop() {
+        if (!isInForeground) {
+            runCatching { startForegroundCompat(buildMinimalSilentNotification()) }
+        }
+    }
+
+    private fun ensureForegroundForActiveSession() {
+        if (!isInForeground) {
+            val payload = activePayload ?: sessionStore.loadSession()?.toAlertPayload()
+            val notification = if (payload != null) {
+                buildServiceNotification(
+                    context = this,
+                    payload = payload,
+                    isReading = !isAlarmRinging,
+                    silentOngoing = true
+                )
+            } else {
+                buildMinimalSilentNotification()
+            }
+            runCatching { startForegroundCompat(notification) }
+        }
+    }
 
     private fun startForegroundCompat(notification: Notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -656,6 +695,7 @@ class AlarmForegroundService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+        isInForeground = true
     }
 
     private fun acquireWakeLock() {
@@ -664,7 +704,9 @@ class AlarmForegroundService : Service() {
             wakeLock = powerManager.newWakeLock(
                 PowerManager.PARTIAL_WAKE_LOCK,
                 "QuranAlarm:ForegroundServiceWakeLock"
-            )
+            ).apply {
+                setReferenceCounted(false)
+            }
         }
         try {
             wakeLock?.acquire(WAKE_LOCK_TIMEOUT_MS)
@@ -684,7 +726,11 @@ class AlarmForegroundService : Service() {
 
     private fun stopAlarmAndSelf() {
         releaseWakeLock()
+        isInForeground = false
         stopForeground(STOP_FOREGROUND_REMOVE)
+        runCatching {
+            getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+        }
         stopSelf()
     }
 
@@ -694,6 +740,7 @@ class AlarmForegroundService : Service() {
         activeSessionAlarmId = null
         isAlarmRinging = false
         isSessionActive = false
+        isInForeground = false
         activePayload = null
         watchdogJob?.cancel()
         watchdogJob = null

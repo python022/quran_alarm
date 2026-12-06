@@ -333,7 +333,7 @@ public enum QuranStructure {
 
         let summary: String
         if remaining <= safeDaily {
-            summary = "اليوم موعد الختمة المباركة بإذن الله!"
+            summary = "اليوم تختم القرآن بإذن الله"
         } else {
             let daysLabel = AlarmUiFormatters.formatDaysCount(days, genitive: true)
             let remainingLabel = AlarmUiFormatters.formatPagesCount(remaining)
@@ -366,7 +366,7 @@ public enum QuranStructure {
 
         let summary: String
         if remaining <= safeDaily {
-            summary = "اليوم إتمام سورة \(surah.nameArabic) بإذن الله!"
+            summary = "اليوم تُتمّ سورة \(surah.nameArabic) بإذن الله"
         } else {
             let daysLabel = AlarmUiFormatters.formatDaysCount(days, genitive: true)
             let remainingLabel = AlarmUiFormatters.formatAyahsCount(remaining)

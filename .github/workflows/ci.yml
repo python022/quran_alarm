@@ -52,7 +52,7 @@ jobs:
       - name: Verify Absence of Prohibited Dangerous Permissions
         run: |
           echo "Checking for prohibited dangerous permissions (Accessibility & Device Admin)..."
-          if grep -rn "BIND_ACCESSIBILITY_SERVICE\|BIND_DEVICE_ADMIN" app/src/ AndroidManifest.xml 2>/dev/null; then
+          if grep -rnE "BIND_ACCESSIBILITY_SERVICE|BIND_DEVICE_ADMIN" app/src/main/; then
             echo "ERROR: Prohibited dangerous permission found!"
             exit 1
           else
@@ -93,6 +93,16 @@ jobs:
         run: |
           test -f "./gradlew" || { echo "ERROR: gradlew missing!"; exit 1; }
           ./gradlew testDebugUnitTest lintDebug assembleRelease assembleDebugAndroidTest --stacktrace
+
+      - name: Verify Merged Release Manifest Privacy Constraints
+        run: |
+          MERGED_MANIFEST=$(find app/build/intermediates/merged_manifests/release -name "AndroidManifest.xml" | head -n 1)
+          test -f "$MERGED_MANIFEST" || { echo "ERROR: Merged release AndroidManifest.xml not found!"; exit 1; }
+          if grep -E "android\.permission\.INTERNET|BIND_ACCESSIBILITY_SERVICE|BIND_DEVICE_ADMIN" "$MERGED_MANIFEST"; then
+            echo "ERROR: Prohibited permission found in merged release AndroidManifest.xml!"
+            exit 1
+          fi
+          echo "PASS: Merged release AndroidManifest.xml is 100% air-gapped and free of dangerous permissions."
 
       - name: Upload Build APKs
         uses: actions/upload-artifact@v4

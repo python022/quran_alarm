@@ -90,10 +90,29 @@ class SmartAlarmAudioManagerTest {
     }
 
     @Test
-    fun updateVolume_clampsAndExecutesSafely() {
-        audioManager.updateVolume(50)
-        audioManager.updateVolume(0)
-        audioManager.updateVolume(150)
+    fun updateVolume_clampsAndUpdatesActiveAlarmStreamVolume() {
+        val sysAudio = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        val maxVol = sysAudio.getStreamMaxVolume(android.media.AudioManager.STREAM_ALARM)
+        sysAudio.setStreamVolume(android.media.AudioManager.STREAM_ALARM, 1, 0)
+
+        val uri = audioManager.resolveSoundUri(AlarmSoundPresets.URI_CALM_TONE)!!
+        ShadowMediaPlayer.addMediaInfo(
+            DataSource.toDataSource(context, uri),
+            ShadowMediaPlayer.MediaInfo(3000, 10)
+        )
+        audioManager.previewSound(
+            soundUriString = AlarmSoundPresets.URI_CALM_TONE,
+            volumeLevel = 50
+        )
+
+        audioManager.updateVolume(150) // clamped to 100%
+        assertEquals(maxVol, sysAudio.getStreamVolume(android.media.AudioManager.STREAM_ALARM))
+
+        audioManager.updateVolume(0) // clamped to 1% -> index 1
+        assertEquals(1, sysAudio.getStreamVolume(android.media.AudioManager.STREAM_ALARM))
+
+        audioManager.stopAlarm()
+        assertEquals(1, sysAudio.getStreamVolume(android.media.AudioManager.STREAM_ALARM))
     }
 
     @Test
@@ -125,19 +144,36 @@ class SmartAlarmAudioManagerTest {
     }
 
     @Test
-    fun previewSound_withDuration_stopsAfterDuration() {
+    fun previewSound_withDuration_autoStopsAfterDurationAndRestoresVolume() {
         val sysAudio = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
         sysAudio.setStreamVolume(android.media.AudioManager.STREAM_ALARM, 2, 0)
 
+        val uri = audioManager.resolveSoundUri(AlarmSoundPresets.URI_CALM_TONE)!!
+        ShadowMediaPlayer.addMediaInfo(
+            DataSource.toDataSource(context, uri),
+            ShadowMediaPlayer.MediaInfo(10_000, 10)
+        )
+
+        var completed = false
         audioManager.previewSound(
             soundUriString = AlarmSoundPresets.URI_CALM_TONE,
-            volumeLevel = 50,
+            volumeLevel = 100,
             durationMs = 500L
-        )
-        audioManager.stopAlarm()
+        ) {
+            completed = true
+        }
+
+        val mainLooper = Shadows.shadowOf(android.os.Looper.getMainLooper())
+        mainLooper.idle()
+        assertEquals(AudioPlaybackState.BLARING, audioManager.playbackState.value)
+
+        // Advance virtual time past 500ms without manually calling stopAlarm()
+        mainLooper.idleFor(java.time.Duration.ofMillis(650))
+
+        assertTrue("onComplete must fire automatically after durationMs", completed)
         assertEquals(AudioPlaybackState.STOPPED, audioManager.playbackState.value)
         assertEquals(
-            "stopAlarm must restore original STREAM_ALARM volume",
+            "auto-stop must restore original STREAM_ALARM volume",
             2,
             sysAudio.getStreamVolume(android.media.AudioManager.STREAM_ALARM)
         )

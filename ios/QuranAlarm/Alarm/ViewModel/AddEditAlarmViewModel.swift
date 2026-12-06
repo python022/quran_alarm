@@ -8,6 +8,8 @@ public struct AlarmLabelPreset: Equatable, Identifiable {
 
     public static let allPresets: [AlarmLabelPreset] = [
         AlarmLabelPreset(title: "صلاة الفجر والورد القرآني", fixedSurahNumber: nil),
+        AlarmLabelPreset(title: "ورد الصلوات الخمس", fixedSurahNumber: nil),
+        AlarmLabelPreset(title: "ورد الصباح والمساء", fixedSurahNumber: nil),
         AlarmLabelPreset(title: "قيام الليل والورد القرآني", fixedSurahNumber: nil),
         AlarmLabelPreset(title: "سورة الملك قبل النوم", fixedSurahNumber: 67),
         AlarmLabelPreset(title: "سورة الكهف الجمعة", fixedSurahNumber: 18)
@@ -28,6 +30,9 @@ public final class AddEditAlarmViewModel: ObservableObject {
     private let lineBoundsRepository: LineBoundsRepository
 
     public var isEditMode: Bool { alarmToEdit != nil }
+
+    @Published public private(set) var dailySlots: [DailyAlarmTime]
+    @Published public private(set) var selectedSlotIndex: Int = 0
 
     @Published public var hour12: Int
     @Published public var minute: Int
@@ -104,9 +109,14 @@ public final class AddEditAlarmViewModel: ObservableObject {
             return .pages
         }()
 
-        self.hour12 = AlarmUiFormatters.getHour12(initialHour24)
-        self.minute = alarmToEdit?.minute ?? 0
-        self.isAm = AlarmUiFormatters.isAm(initialHour24)
+        let initialSlots = alarmToEdit?.effectiveDailyTimes
+            ?? [DailyAlarmTime(hour: initialHour24, minute: alarmToEdit?.minute ?? 0, isEnabled: true)]
+        let firstSlot = initialSlots.first ?? DailyAlarmTime(hour: initialHour24, minute: 0, isEnabled: true)
+        self.dailySlots = initialSlots
+        self.selectedSlotIndex = 0
+        self.hour12 = AlarmUiFormatters.getHour12(firstSlot.hour)
+        self.minute = firstSlot.minute
+        self.isAm = AlarmUiFormatters.isAm(firstSlot.hour)
         self.repeatDays = alarmToEdit?.repeatDays ?? [
             AlarmItem.sunday, AlarmItem.monday, AlarmItem.tuesday, AlarmItem.wednesday,
             AlarmItem.thursday, AlarmItem.friday, AlarmItem.saturday
@@ -140,6 +150,160 @@ public final class AddEditAlarmViewModel: ObservableObject {
 
     public var isAyahModeActive: Bool {
         selectionMode == .surahs && selectedStartSurah == selectedEndSurah && useAyahCount
+    }
+
+    public var isMultiTimeGroup: Bool {
+        dailySlots.count > 1
+    }
+
+    public var activeDailySessionsCount: Int {
+        max(dailySlots.filter(\.isEnabled).count, 1)
+    }
+
+    public var selectedSlotLabel: String {
+        guard dailySlots.indices.contains(selectedSlotIndex) else { return "" }
+        return dailySlots[selectedSlotIndex].label ?? ""
+    }
+
+    public func setWheelHour12(_ value: Int) {
+        hour12 = value
+        syncWheelToSelectedSlot()
+    }
+
+    public func setWheelMinute(_ value: Int) {
+        minute = value
+        syncWheelToSelectedSlot()
+    }
+
+    public func setWheelIsAm(_ value: Bool) {
+        isAm = value
+        syncWheelToSelectedSlot()
+    }
+
+    public func syncWheelToSelectedSlot() {
+        guard dailySlots.indices.contains(selectedSlotIndex) else { return }
+        let newHour24 = AlarmUiFormatters.toHour24(hour12: hour12, isAm: isAm)
+        let cur = dailySlots[selectedSlotIndex]
+        let clampedMin = min(max(minute, 0), 59)
+        if cur.hour != newHour24 || cur.minute != clampedMin {
+            dailySlots[selectedSlotIndex] = DailyAlarmTime(
+                hour: newHour24,
+                minute: clampedMin,
+                isEnabled: cur.isEnabled,
+                label: cur.label
+            )
+        }
+    }
+
+    private func loadWheel(from slot: DailyAlarmTime) {
+        hour12 = AlarmUiFormatters.getHour12(slot.hour)
+        minute = slot.minute
+        isAm = AlarmUiFormatters.isAm(slot.hour)
+    }
+
+    public func selectDailySlot(_ index: Int) {
+        syncWheelToSelectedSlot()
+        guard dailySlots.indices.contains(index) else { return }
+        selectedSlotIndex = index
+        loadWheel(from: dailySlots[index])
+    }
+
+    @discardableResult
+    public func addDailySlot() -> Bool {
+        syncWheelToSelectedSlot()
+        guard dailySlots.count < AlarmItem.maxDailyTimes else { return false }
+        let used = Set(dailySlots.map(\.minutesOfDay))
+        let anchor = dailySlots.max(by: { $0.minutesOfDay < $1.minutesOfDay })
+            ?? DailyAlarmTime(hour: AlarmUiFormatters.toHour24(hour12: hour12, isAm: isAm), minute: minute)
+        var candidate = (anchor.minutesOfDay + 120) % 1440
+        var attempts = 0
+        while used.contains(candidate) && attempts < 48 {
+            candidate = (candidate + 30) % 1440
+            attempts += 1
+        }
+        guard !used.contains(candidate) else { return false }
+        let newSlot = DailyAlarmTime(hour: candidate / 60, minute: candidate % 60, isEnabled: true)
+        dailySlots.append(newSlot)
+        selectedSlotIndex = dailySlots.count - 1
+        loadWheel(from: newSlot)
+        return true
+    }
+
+    public func removeDailySlot(_ index: Int) {
+        guard dailySlots.count > 1, dailySlots.indices.contains(index) else { return }
+        dailySlots.remove(at: index)
+        if !dailySlots.contains(where: \.isEnabled) {
+            let first = dailySlots[0]
+            dailySlots[0] = DailyAlarmTime(hour: first.hour, minute: first.minute, isEnabled: true, label: first.label)
+        }
+        selectedSlotIndex = min(selectedSlotIndex, dailySlots.count - 1)
+        loadWheel(from: dailySlots[selectedSlotIndex])
+    }
+
+    @discardableResult
+    public func toggleDailySlotEnabled(_ index: Int) -> Bool {
+        guard dailySlots.indices.contains(index) else { return false }
+        let cur = dailySlots[index]
+        if cur.isEnabled && dailySlots.filter(\.isEnabled).count <= 1 {
+            return false
+        }
+        dailySlots[index] = DailyAlarmTime(hour: cur.hour, minute: cur.minute, isEnabled: !cur.isEnabled, label: cur.label)
+        return true
+    }
+
+    public func updateSelectedSlotLabel(_ rawLabel: String) {
+        guard dailySlots.indices.contains(selectedSlotIndex) else { return }
+        let cur = dailySlots[selectedSlotIndex]
+        let trimmed = String(rawLabel.prefix(DailyAlarmTime.maxSlotLabelLength))
+        let clean = trimmed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : trimmed
+        dailySlots[selectedSlotIndex] = DailyAlarmTime(hour: cur.hour, minute: cur.minute, isEnabled: cur.isEnabled, label: clean)
+    }
+
+    public func applyDailySchedulePreset(_ preset: DailySchedulePreset) {
+        dailySlots = preset.slots
+        selectedSlotIndex = 0
+        if let first = preset.slots.first {
+            loadWheel(from: first)
+        }
+        isSequential = true
+        if label == "صلاة الفجر والورد القرآني" || label == "ورد القرآن الكريم" {
+            switch preset {
+            case .fivePrayers: label = "ورد الصلوات الخمس"
+            case .morningEvening: label = "ورد الصباح والمساء"
+            case .threePeriods: label = "ورد اليوم المتسلسل"
+            }
+        }
+    }
+
+    public func generateIntervalSlots(intervalHours: Int, count: Int = 4) {
+        syncWheelToSelectedSlot()
+        let safeInterval = min(max(intervalHours, 1), 12)
+        let safeCount = min(max(count, 2), AlarmItem.maxDailyTimes)
+        let base = dailySlots.first
+            ?? DailyAlarmTime(hour: AlarmUiFormatters.toHour24(hour12: hour12, isAm: isAm), minute: minute)
+        var generated: [DailyAlarmTime] = []
+        for step in 0..<safeCount {
+            let totalMin = (base.minutesOfDay + step * safeInterval * 60) % 1440
+            generated.append(DailyAlarmTime(hour: totalMin / 60, minute: totalMin % 60, isEnabled: true))
+        }
+        let normalized = AlarmItem.normalizeDailyTimes(generated)
+        dailySlots = normalized
+        selectedSlotIndex = 0
+        if let first = normalized.first {
+            loadWheel(from: first)
+        }
+        isSequential = true
+    }
+
+    public func resetToSingleTime() {
+        syncWheelToSelectedSlot()
+        let cur = dailySlots.indices.contains(selectedSlotIndex)
+            ? dailySlots[selectedSlotIndex]
+            : DailyAlarmTime(hour: AlarmUiFormatters.toHour24(hour12: hour12, isAm: isAm), minute: minute)
+        let single = DailyAlarmTime(hour: cur.hour, minute: cur.minute, isEnabled: true, label: nil)
+        dailySlots = [single]
+        selectedSlotIndex = 0
+        loadWheel(from: single)
     }
 
     public var isCurrentRangeInverted: Bool {
@@ -362,7 +526,7 @@ public final class AddEditAlarmViewModel: ObservableObject {
 
     public func buildAlarmForSave() async -> AlarmItem? {
         if isCurrentRangeInverted {
-            validationBannerMessage = "لا يمكن حفظ نطاق معكوس: يجب أن تكون البداية قبل أو مساوية للنهاية"
+            validationBannerMessage = "يجب أن تكون البداية قبل النهاية أو مساوية لها"
             return nil
         }
 
@@ -388,7 +552,7 @@ public final class AddEditAlarmViewModel: ObservableObject {
             }
         } else if preservedWrappedPageCount == nil {
             guard QuranStructure.isValidNonInvertedRange(startPage: resolvedStartPage, endPage: resolvedEndPage) else {
-                validationBannerMessage = "لا يمكن حفظ نطاق معكوس: يجب أن تكون البداية قبل أو مساوية للنهاية"
+                validationBannerMessage = "يجب أن تكون البداية قبل النهاية أو مساوية لها"
                 return nil
             }
             resolvedPageCount = (try? QuranStructure.computeNonInvertedPageCount(
@@ -397,7 +561,14 @@ public final class AddEditAlarmViewModel: ObservableObject {
             )) ?? 1
         }
 
-        let final24Hour = AlarmUiFormatters.toHour24(hour12: hour12, isAm: isAm)
+        syncWheelToSelectedSlot()
+        let normalizedSlots = AlarmItem.normalizeDailyTimes(dailySlots)
+        let persistedDailyTimes = (normalizedSlots.count > 1 || normalizedSlots.first?.label != nil)
+            ? normalizedSlots
+            : []
+        let primarySlot = normalizedSlots.first(where: \.isEnabled) ?? normalizedSlots.first
+        let final24Hour = primarySlot?.hour ?? AlarmUiFormatters.toHour24(hour12: hour12, isAm: isAm)
+        let finalMinute = primarySlot?.minute ?? minute
         let idToSave = alarmToEdit?.id ?? Self.generateSafeAlarmId(existingAlarmIds: existingAlarmIds)
         let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -406,7 +577,7 @@ public final class AddEditAlarmViewModel: ObservableObject {
             return try AlarmItem.validated(
                 id: idToSave,
                 hour: final24Hour,
-                minute: minute,
+                minute: finalMinute,
                 repeatDays: repeatDays,
                 isEnabled: true,
                 isVibrationEnabled: isVibrate,
@@ -422,10 +593,11 @@ public final class AddEditAlarmViewModel: ObservableObject {
                 soundTitle: AlarmUiFormatters.formatCompactSoundTitle(selectedSoundTitle),
                 wirdSurahNumber: savedSurahNumber,
                 startAyah: savedStartAyah,
-                dailyAyahCount: savedDailyAyahCount
+                dailyAyahCount: savedDailyAyahCount,
+                dailyTimes: persistedDailyTimes
             )
         } catch {
-            validationBannerMessage = "يرجى التحقق من صحة قيم المنبه المختارة"
+            validationBannerMessage = "تأكد من صحة إعدادات المنبه"
             return nil
         }
     }

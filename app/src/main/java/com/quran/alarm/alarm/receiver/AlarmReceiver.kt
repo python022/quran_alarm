@@ -38,6 +38,7 @@ class AlarmReceiver : BroadcastReceiver() {
         const val EXTRA_IS_SNOOZE_TRIGGER = AlarmAlertIntentFactory.EXTRA_IS_SNOOZE_TRIGGER
         const val ACTION_TRIGGER_ALARM = "com.quran.alarm.ACTION_TRIGGER_ALARM"
 
+        private const val DEFERRED_SNOOZE_MS = 5 * 60_000L
         private val DEFAULT_EXECUTOR: Executor = Executors.newSingleThreadExecutor()
     }
 
@@ -65,12 +66,13 @@ class AlarmReceiver : BroadcastReceiver() {
         val repository = repositoryProvider(context)
         val scheduler = schedulerProvider(context)
         val alarm = if (alarmId >= 0) repository.getAlarmById(alarmId) else null
-        val activeInterruptedSession = if (alarmId >= 0) {
+        val persistedSession = if (alarmId >= 0) {
             runCatching { AlarmSessionStore.fromContext(context).loadSession() }.getOrNull()
-                ?.takeIf { it.active && it.stage == AlarmSessionStore.STAGE_RINGING && it.alarmId == alarmId }
         } else {
             null
         }
+        val activeInterruptedSession = persistedSession
+            ?.takeIf { it.active && it.stage == AlarmSessionStore.STAGE_RINGING && it.alarmId == alarmId }
 
         // Prevent deleted or disabled alarms ("ghost alarms") from firing if a stale PendingIntent triggers,
         // while still allowing restoration of an interrupted active ringing session on Android 15+.
@@ -79,14 +81,55 @@ class AlarmReceiver : BroadcastReceiver() {
             return
         }
 
-        val label = alarm?.label ?: payload.label
+        // Check for collision with another active alarm/reading session BEFORE mutating AlarmSessionStore
+        // or launching AlarmForegroundService / AlarmAlertActivity, so we never corrupt the active session.
+        val activeSessionId = AlarmForegroundService.activeSessionAlarmId
+            ?: persistedSession?.takeIf { it.active }?.alarmId
+        val hasCollidingActiveSession = alarmId >= 0 &&
+            activeSessionId != null &&
+            activeSessionId >= 0 &&
+            activeSessionId != alarmId &&
+            (AlarmForegroundService.isSessionLockActive() || persistedSession?.active == true)
+        if (hasCollidingActiveSession) {
+            if (alarm != null) {
+                val now = System.currentTimeMillis()
+                val deferredSnoozeAt = now + DEFERRED_SNOOZE_MS
+                val deferred = if (alarm.repeatDays.isNotEmpty()) {
+                    val nextTrigger = alarm.copy(explicitTriggerMillis = null, snoozeTriggerMillis = null)
+                        .getNextTriggerMillis(now + 60_000L)
+                    alarm.copy(
+                        isEnabled = true,
+                        explicitTriggerMillis = nextTrigger,
+                        snoozeTriggerMillis = deferredSnoozeAt
+                    )
+                } else {
+                    alarm.copy(
+                        isEnabled = true,
+                        snoozeTriggerMillis = deferredSnoozeAt
+                    )
+                }
+                repository.saveAlarm(deferred)
+                if (deferred.repeatDays.isNotEmpty()) {
+                    scheduler.schedule(deferred)
+                }
+                scheduler.scheduleSnooze(deferred, deferredSnoozeAt)
+            }
+            return
+        }
+
+        val isSnoozeTrigger = intent.getBooleanExtra(EXTRA_IS_SNOOZE_TRIGGER, false)
+        val triggerNow = System.currentTimeMillis()
+        val label = when {
+            isSnoozeTrigger && payload.label.isNotBlank() -> payload.label
+            alarm != null -> alarm.displayLabelMatchingTime(triggerNow)
+            else -> payload.label
+        }
         val targetPage = alarm?.targetPage ?: payload.targetPage
         val startPage = alarm?.startPage ?: payload.startPage
         val pageCount = alarm?.pageCount ?: payload.pageCount
         val volumeLevel = alarm?.volumeLevel ?: payload.volumeLevel
         val isVibrate = alarm?.isVibrationEnabled ?: payload.isVibrate
         val soundUri = alarm?.soundUri ?: payload.soundUri
-        val isSnoozeTrigger = intent.getBooleanExtra(EXTRA_IS_SNOOZE_TRIGGER, false)
         val wirdSurahNumber = alarm?.wirdSurahNumber ?: payload.wirdSurahNumber
         val startAyah = alarm?.startAyah ?: payload.startAyah
         val dailyAyahCount = alarm?.dailyAyahCount ?: payload.dailyAyahCount
@@ -137,8 +180,25 @@ class AlarmReceiver : BroadcastReceiver() {
                     }
                 }
             } else {
-                val disabled = alarm.copy(isEnabled = false, explicitTriggerMillis = null, snoozeTriggerMillis = null)
-                repository.saveAlarm(disabled)
+                val now = System.currentTimeMillis()
+                val nextSameDay = if (!isSnoozeTrigger) {
+                    alarm.getNextSameDayOneShotTriggerMillis(now + 60_000L)
+                } else {
+                    alarm.explicitTriggerMillis?.takeIf { it > now }
+                        ?: alarm.getNextSameDayOneShotTriggerMillis(now + 60_000L)
+                }
+                if (nextSameDay != null) {
+                    val remainingOneShot = alarm.copy(
+                        isEnabled = true,
+                        explicitTriggerMillis = nextSameDay,
+                        snoozeTriggerMillis = null
+                    )
+                    repository.saveAlarm(remainingOneShot)
+                    scheduler.schedule(remainingOneShot)
+                } else {
+                    val disabled = alarm.copy(isEnabled = false, explicitTriggerMillis = null, snoozeTriggerMillis = null)
+                    repository.saveAlarm(disabled)
+                }
             }
         }
 

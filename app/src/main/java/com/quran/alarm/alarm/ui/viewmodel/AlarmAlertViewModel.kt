@@ -253,7 +253,7 @@ class AlarmAlertViewModel(
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            loadError = "تعذر تحميل أسطر صفحة المصحف. يرجى المحاولة مرة أخرى."
+                            loadError = "تعذر تحميل أسطر الصفحة، حاول مرة أخرى."
                         )
                     }
                     return@launch
@@ -273,6 +273,16 @@ class AlarmAlertViewModel(
                 }
                 val bitmap = withContext(ioDispatcher) {
                     pageManager?.loadPageBitmap(safePage)
+                }
+                if (pageManager != null && bitmap == null) {
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            currentBitmap = null,
+                            loadError = "تعذر عرض صورة الصفحة، حاول مرة أخرى."
+                        )
+                    }
+                    return@launch
                 }
                 val allowedLines = if (ayahLineRange != null) {
                     lines.filter { it.isReadable && it.lineNumber in ayahLineRange }
@@ -314,7 +324,7 @@ class AlarmAlertViewModel(
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        loadError = "تعذر تحميل صفحة المصحف الشريف. يرجى المحاولة مرة أخرى."
+                        loadError = "تعذر تحميل الصفحة، حاول مرة أخرى."
                     )
                 }
             }
@@ -480,8 +490,18 @@ class AlarmAlertViewModel(
                 withContext(ioDispatcher + NonCancellable) {
                     val currentAlarm = alarmRepository.getAlarmById(state.alarmId)
                     if (currentAlarm != null) {
-                        val willRepeat = currentAlarm.repeatDays.isNotEmpty()
-                        var advancedAlarm = currentAlarm.advanceToNextWird().copy(isEnabled = willRepeat)
+                        val now = System.currentTimeMillis()
+                        val remainingSameDayOneShot = if (currentAlarm.repeatDays.isEmpty()) {
+                            currentAlarm.explicitTriggerMillis?.takeIf { it > now }
+                                ?: currentAlarm.getNextSameDayOneShotTriggerMillis(now)
+                        } else {
+                            null
+                        }
+                        val willRepeat = currentAlarm.repeatDays.isNotEmpty() || remainingSameDayOneShot != null
+                        var advancedAlarm = currentAlarm.advanceToNextWird().copy(
+                            isEnabled = willRepeat,
+                            explicitTriggerMillis = remainingSameDayOneShot
+                        )
                         if (advancedAlarm.isAyahMode) {
                             val nextStartAyah = advancedAlarm.startAyah ?: 1
                             val nextEndAyah = advancedAlarm.endAyah ?: nextStartAyah

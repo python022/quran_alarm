@@ -32,14 +32,14 @@ public struct AlarmListView: View {
 
                         if let khatma = state.khatmaProgress {
                             WirdProgressCardView(
-                                title: "📖 مسيرة ختمة القرآن الكريم",
+                                title: "تقدّم الختمة",
                                 badgeText: "\(Int(khatma.progressPercentage))% (صفحة \(khatma.currentStartPage) من 604)",
                                 progress: min(max(Double(khatma.progressPercentage) / 100.0, 0), 1),
                                 summary: khatma.forecastSummary
                             )
                         } else if let surahWird = state.surahWirdProgress {
                             WirdProgressCardView(
-                                title: "📖 مسيرة الورد في سورة \(surahWird.surahName)",
+                                title: "تقدّم سورة \(surahWird.surahName)",
                                 badgeText: "\(Int(surahWird.progressPercentage))% (آية \(surahWird.currentStartAyah) من \(surahWird.totalAyahs))",
                                 progress: min(max(Double(surahWird.progressPercentage) / 100.0, 0), 1),
                                 summary: surahWird.forecastSummary
@@ -52,7 +52,7 @@ public struct AlarmListView: View {
                                 .foregroundColor(QuranColors.textPrimary)
                                 .accessibilityIdentifier("alarms_count_label")
                             Spacer()
-                            Text("انقر على أي منبه لتعديله")
+                            Text("اضغط على المنبه لتعديله")
                                 .font(QuranTypography.cairo(12, weight: .medium))
                                 .foregroundColor(QuranColors.textSecondary)
                         }
@@ -148,8 +148,10 @@ public struct AlarmListView: View {
                     Text("⏰ \(countdown)")
                         .font(QuranTypography.cairo(12, weight: .medium))
                         .foregroundColor(QuranColors.activePillText)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                         .padding(.horizontal, 10)
-                        .padding(.vertical, 2)
+                        .padding(.vertical, 4)
                         .background(QuranColors.activePillBg)
                         .clipShape(Capsule())
                         .overlay(Capsule().stroke(QuranColors.activePillBorder, lineWidth: 1))
@@ -171,7 +173,7 @@ public struct AlarmListView: View {
                     .foregroundColor(needsAttention ? QuranColors.warningOrange : QuranColors.textSecondary)
                     .padding(8)
             }
-            .accessibilityLabel("معالج موثوقية الجهاز")
+            .accessibilityLabel("إعدادات عمل المنبه")
             .accessibilityIdentifier("reliability_wizard_button")
         }
         .padding(.horizontal, 16)
@@ -181,14 +183,10 @@ public struct AlarmListView: View {
 
     private var permissionsGuidanceBanner: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text("💡")
-                    .font(.system(size: 16))
-                Text("مطلوب مراجعة إعدادات تنبيهات الآيفون")
-                    .font(QuranTypography.cairo(15, weight: .semibold))
-                    .foregroundColor(QuranColors.textPrimary)
-            }
-            Text("لضمان وصول إشعار المنبه بالصوت في موعده حتى مع تفعيل نمط التركيز، يرجى تفعيل الإشعارات والأصوات والإشعارات الحساسة للوقت.")
+            Text("يلزم تفعيل إشعارات المنبه")
+                .font(QuranTypography.cairo(15, weight: .semibold))
+                .foregroundColor(QuranColors.textPrimary)
+            Text("حتى يصل صوت المنبه في موعده مع نمط التركيز، فعّل الإشعارات والصوت والإشعارات الحساسة للوقت.")
                 .font(QuranTypography.cairo(12, weight: .regular))
                 .foregroundColor(QuranColors.textSecondary)
                 .lineSpacing(3)
@@ -209,7 +207,7 @@ public struct AlarmListView: View {
                 Button {
                     showReliabilityWizard = true
                 } label: {
-                    Text("معالج الجهاز")
+                    Text("إعدادات الجهاز")
                         .font(QuranTypography.cairo(12, weight: .semibold))
                         .foregroundColor(QuranColors.warningOrange)
                         .padding(.horizontal, 12)
@@ -246,12 +244,12 @@ public struct AlarmListView: View {
             }
             .padding(.bottom, 4)
 
-            Text("ابدأ يومك بنور القرآن والبركة")
+            Text("لا توجد منبهات بعد")
                 .font(QuranTypography.cairo(16, weight: .semibold))
                 .foregroundColor(QuranColors.textPrimary)
                 .multilineTextAlignment(.center)
 
-            Text("لم تقم بضبط أي منبه بعد. اضغط على زر (+) في الأسفل لضبط منبه الفجر ووردك القرآني اليومي مع ميزة تتبع التلاوة.")
+            Text("اضغط على زر الإضافة بالأسفل لضبط أول منبه وتحديد وردك.")
                 .font(QuranTypography.cairo(13, weight: .regular))
                 .foregroundColor(QuranColors.textSecondary)
                 .multilineTextAlignment(.center)

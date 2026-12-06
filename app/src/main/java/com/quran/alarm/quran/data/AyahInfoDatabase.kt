@@ -113,6 +113,8 @@ class AyahInfoDatabase(
                     }
                 }
                 if (hasGlyphsTable(tmpFile)) {
+                    // Close any open singleton DB handle before replacing the underlying file
+                    instance?.close()
                     val renamed = tmpFile.renameTo(targetFile)
                     if (!renamed) {
                         tmpFile.copyTo(targetFile, overwrite = true)
@@ -189,20 +191,14 @@ class AyahInfoDatabase(
             }
         }
 
-        val avgMinX: Int
-        val avgMaxX: Int
-        val avgHeight: Int
-
-        if (rawLines.isNotEmpty()) {
-            avgMinX = (rawLines.values.map { it[0] }.average()).toInt()
-            avgMaxX = (rawLines.values.map { it[1] }.average()).toInt()
-            val heights = rawLines.values.map { it[3] - it[2] }
-            avgHeight = max(20, heights.average().toInt())
-        } else {
-            avgMinX = 90
-            avgMaxX = 1170
-            avgHeight = 80
+        if (rawLines.isEmpty()) {
+            return emptyList()
         }
+
+        val avgMinX: Int = (rawLines.values.map { it[0] }.average()).toInt()
+        val avgMaxX: Int = (rawLines.values.map { it[1] }.average()).toInt()
+        val heights = rawLines.values.map { it[3] - it[2] }
+        val avgHeight: Int = max(20, heights.average().toInt())
 
         val resolved = mutableMapOf<Int, LineRect>()
         val targetLines = getPageLineCount(page)

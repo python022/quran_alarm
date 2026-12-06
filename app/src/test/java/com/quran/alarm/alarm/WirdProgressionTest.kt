@@ -1,9 +1,15 @@
 package com.quran.alarm.alarm
 
 import com.quran.alarm.alarm.domain.model.AlarmItem
+import com.quran.alarm.alarm.domain.model.DailyAlarmTime
+import com.quran.alarm.alarm.domain.model.DailySchedulePreset
 import com.quran.alarm.alarm.domain.model.QuranStructure
+import com.quran.alarm.alarm.domain.model.WirdSelectionMode
+import com.quran.alarm.alarm.ui.viewmodel.AddEditAlarmStateHolder
+import java.util.Calendar
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -44,7 +50,7 @@ class WirdProgressionTest {
     }
 
     @Test
-    fun advanceToNextWird_doesNotAdvance_whenFixedWird() {
+    fun advanceToNextWird_doesNotAdvance_whenFixedWird_andClearsSnooze() {
         // e.g. Surat Al-Mulk daily (page 562 to 564)
         val fixedAlarm = AlarmItem(
             id = 10,
@@ -52,12 +58,16 @@ class WirdProgressionTest {
             minute = 30,
             startPage = 562,
             pageCount = 3,
-            isSequential = false
+            isSequential = false,
+            explicitTriggerMillis = 1_700_000_000_000L,
+            snoozeTriggerMillis = 1_700_000_300_000L
         )
 
         val nextAlarm = fixedAlarm.advanceToNextWird()
         assertEquals(562, nextAlarm.startPage)
         assertEquals(564, nextAlarm.endPage)
+        assertNull("Completing fixed wird must clear stale snoozeTriggerMillis", nextAlarm.snoozeTriggerMillis)
+        assertNull("Completing fixed wird must clear stale explicitTriggerMillis", nextAlarm.explicitTriggerMillis)
     }
 
     @Test
@@ -147,25 +157,19 @@ class WirdProgressionTest {
     }
 
     @Test
-    fun autoPushBounds_maintainsStartLessThanOrEqualToEnd() {
-        var startSurah = 2
-        var endSurah = 2
+    fun stateHolder_selectingStartSurahPastEndSurah_autoPushesEndSurahAndCalculatesPages() {
+        val holder = AddEditAlarmStateHolder(alarmToEdit = null, existingAlarmIds = emptySet())
+        holder.selectionMode = WirdSelectionMode.SURAHS
+        holder.selectStartSurah(2)
+        holder.selectEndSurah(2)
 
-        // User increments start past end to Surah An-Nisa (4)
-        while (startSurah < 4) {
-            startSurah++
-        }
-        if (endSurah < startSurah) {
-            endSurah = startSurah
-        }
-        assertTrue(startSurah <= endSurah)
-        assertEquals(4, endSurah)
+        // User advances start surah past end surah to Surah An-Nisa (4)
+        holder.selectStartSurah(4)
 
-        val startPage = QuranStructure.getSurahByNumber(startSurah).startPage
-        val endPage = QuranStructure.getSurahByNumber(endSurah).endPage
-        assertTrue(startPage <= endPage)
-        val pageCount = endPage - startPage + 1
-        assertEquals(30, pageCount)
+        assertTrue(holder.selectedStartSurah <= holder.selectedEndSurah)
+        assertEquals(4, holder.selectedEndSurah)
+        assertTrue(holder.startPage <= holder.effectiveEndPage)
+        assertEquals(30, holder.calculatedPageCount)
     }
 
     @Test
@@ -239,5 +243,116 @@ class WirdProgressionTest {
 
         val fixedAyah = nearEnd.copy(isSequential = false)
         assertEquals(25, fixedAyah.advanceToNextWird().startAyah)
+    }
+
+    @Test
+    fun sameDayPrayerAlarmGroup_triggersChronologicallyAndAdvancesWirdAcrossPrayers() {
+        var groupAlarm = AlarmItem(
+            id = 70,
+            hour = 5,
+            minute = 0,
+            repeatDays = (Calendar.SUNDAY..Calendar.SATURDAY).toSet(),
+            label = "ورد الصلوات الخمس",
+            startPage = 1,
+            pageCount = 4,
+            isSequential = true,
+            dailyTimes = DailySchedulePreset.FIVE_PRAYERS.slots
+        )
+        assertTrue(groupAlarm.isMultiTimeGroup)
+        assertEquals(5, groupAlarm.activeDailySessionsCount)
+
+        fun dayMillis(dayOfMonth: Int, hour: Int, minute: Int, second: Int = 0): Long =
+            Calendar.getInstance().apply {
+                set(2026, Calendar.JUNE, dayOfMonth, hour, minute, second)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+
+        // 04:30 -> next is Fajr 05:00 on pages 1..4
+        val t1 = groupAlarm.getNextTriggerMillis(dayMillis(15, 4, 30))
+        assertEquals(dayMillis(15, 5, 0), t1)
+        assertEquals("ورد الصلوات الخمس • الفجر", groupAlarm.displayLabelMatchingTime(t1))
+        assertEquals(1, groupAlarm.startPage)
+        assertEquals(4, groupAlarm.endPage)
+
+        // Complete Fajr -> Dhuhr 12:15 on pages 5..8
+        groupAlarm = groupAlarm.advanceToNextWird()
+        val t2 = groupAlarm.getNextTriggerMillis(dayMillis(15, 5, 10))
+        assertEquals(dayMillis(15, 12, 15), t2)
+        assertEquals("ورد الصلوات الخمس • الظهر", groupAlarm.displayLabelMatchingTime(t2))
+        assertEquals(5, groupAlarm.startPage)
+        assertEquals(8, groupAlarm.endPage)
+
+        // Complete Dhuhr -> Asr 15:30 on pages 9..12
+        groupAlarm = groupAlarm.advanceToNextWird()
+        val t3 = groupAlarm.getNextTriggerMillis(dayMillis(15, 12, 30))
+        assertEquals(dayMillis(15, 15, 30), t3)
+        assertEquals("ورد الصلوات الخمس • العصر", groupAlarm.displayLabelMatchingTime(t3))
+        assertEquals(9, groupAlarm.startPage)
+        assertEquals(12, groupAlarm.endPage)
+
+        // Complete Asr -> Maghrib 18:00 on pages 13..16
+        groupAlarm = groupAlarm.advanceToNextWird()
+        val t4 = groupAlarm.getNextTriggerMillis(dayMillis(15, 16, 0))
+        assertEquals(dayMillis(15, 18, 0), t4)
+        assertEquals(13, groupAlarm.startPage)
+
+        // Complete Maghrib -> Isha 19:30 on pages 17..20
+        groupAlarm = groupAlarm.advanceToNextWird()
+        val t5 = groupAlarm.getNextTriggerMillis(dayMillis(15, 18, 15))
+        assertEquals(dayMillis(15, 19, 30), t5)
+        assertEquals(17, groupAlarm.startPage)
+        assertEquals(20, groupAlarm.endPage)
+
+        // Complete Isha -> rolls over to tomorrow Fajr 05:00 on pages 21..24
+        groupAlarm = groupAlarm.advanceToNextWird()
+        val tomorrowFajr = groupAlarm.getNextTriggerMillis(dayMillis(15, 20, 0))
+        assertEquals(dayMillis(16, 5, 0), tomorrowFajr)
+        assertEquals(21, groupAlarm.startPage)
+        assertEquals(24, groupAlarm.endPage)
+    }
+
+    @Test
+    fun oneShotMultiTimeGroup_tracksRemainingSameDaySlotsAndStateHolderGuardsLastSlot() {
+        val slots = listOf(
+            DailyAlarmTime(9, 0, true, "الصباح"),
+            DailyAlarmTime(14, 0, true, "الظهر"),
+            DailyAlarmTime(20, 0, false, "المساء")
+        )
+        val oneShotGroup = AlarmItem(
+            id = 71,
+            hour = 9,
+            minute = 0,
+            repeatDays = emptySet(),
+            dailyTimes = slots,
+            explicitTriggerMillis = Calendar.getInstance().apply {
+                set(2026, Calendar.JUNE, 15, 9, 0, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+        )
+        assertEquals(2, oneShotGroup.activeDailySessionsCount)
+
+        val at0905 = Calendar.getInstance().apply {
+            set(2026, Calendar.JUNE, 15, 9, 5, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val expected1400 = Calendar.getInstance().apply {
+            set(2026, Calendar.JUNE, 15, 14, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        assertFalse("Group must not be expired while 14:00 is still ahead today", oneShotGroup.isOneShotExpired(at0905))
+        assertEquals(expected1400, oneShotGroup.getNextSameDayOneShotTriggerMillis(at0905))
+
+        val at1500 = Calendar.getInstance().apply {
+            set(2026, Calendar.JUNE, 15, 15, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        assertNull("Disabled 20:00 slot must be skipped", oneShotGroup.getNextSameDayOneShotTriggerMillis(at1500))
+        assertTrue("Group must expire once all enabled same-day slots have elapsed", oneShotGroup.isOneShotExpired(at1500))
+
+        val holder = AddEditAlarmStateHolder()
+        holder.applyDailySchedulePreset(DailySchedulePreset.MORNING_EVENING)
+        assertEquals(2, holder.dailySlots.size)
+        assertTrue(holder.toggleDailySlotEnabled(0))
+        assertFalse("Last enabled slot cannot be turned off", holder.toggleDailySlotEnabled(1))
     }
 }

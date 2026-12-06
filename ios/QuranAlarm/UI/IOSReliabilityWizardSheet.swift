@@ -16,10 +16,10 @@ public struct IOSReliabilityWizardSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("جهاز iPhone (نظام iOS)")
+                        Text("إعدادات iPhone")
                             .font(QuranTypography.cairo(13, weight: .semibold))
                             .foregroundColor(QuranColors.goldBadgeText)
-                        Text("لضمان رنين منبه القرآن الكريم على شاشة القفل، يعتمد نظام iOS على الإشعارات الحساسة للوقت (Time-Sensitive Notifications) ومستوى صوت الوسائط داخل التطبيق عند القراءة.")
+                        Text("يرن المنبه على شاشة القفل عبر الإشعارات الحساسة للوقت (Time-Sensitive)، ويتبع مستوى الصوت في جهازك.")
                             .font(QuranTypography.cairo(12, weight: .regular))
                             .foregroundColor(QuranColors.textSecondary)
                             .lineSpacing(3)
@@ -33,7 +33,7 @@ public struct IOSReliabilityWizardSheet: View {
                             .stroke(QuranColors.borderSubtle, lineWidth: 1)
                     )
 
-                    Text("متطلبات التنبيه الموثوق على iOS")
+                    Text("الإعدادات المطلوبة")
                         .font(QuranTypography.cairo(13, weight: .bold))
                         .foregroundColor(QuranColors.activePillText)
 
@@ -77,7 +77,7 @@ public struct IOSReliabilityWizardSheet: View {
                     if status.isOutputVolumeLow {
                         stepRow(
                             title: "مستوى صوت الوسائط في الآيفون",
-                            statusText: "تنبيه: مستوى صوت الجهاز منخفض حالياً، يُنصح برفع الصوت لضمان وضوح الرنين داخل التطبيق",
+                            statusText: "صوت الآيفون منخفض حالياً؛ ارفعه ليُسمع المنبه بوضوح",
                             isOk: false,
                             actionLabel: nil,
                             onAction: {}
@@ -85,10 +85,10 @@ public struct IOSReliabilityWizardSheet: View {
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("ملاحظات مهمة لنظام iOS:")
+                        Text("تنبيهات مفيدة")
                             .font(QuranTypography.cairo(13, weight: .semibold))
                             .foregroundColor(QuranColors.goldBadgeText)
-                        Text("• تأكد من إلغاء زر الصامت الجانبي ليصل صوت إشعار القفل بوضوح.\n• ارفع مستوى صوت الوسائط في الجهاز لأن شريط درجة الصوت يضبط نسبة الصوت داخل التطبيق.\n• عند فتح شاشة المنبه داخل التطبيق، يعمل الصوت مباشرة عبر مسار الوسائط ويتوقف تلقائياً بمجرد ضغط «بدء قراءة الورد».")
+                        Text("أوقف الوضع الصامت ليصل صوت الإشعار على شاشة القفل، وارفع صوت الوسائط في الجهاز لأن شريط الصوت يضبط النسبة داخل التطبيق. عند فتح شاشة المنبه يعمل الصوت مباشرة، ويتوقف فور ضغط «بدء قراءة الورد».")
                             .font(QuranTypography.cairo(12, weight: .regular))
                             .foregroundColor(QuranColors.textSecondary)
                             .lineSpacing(4)
@@ -105,7 +105,7 @@ public struct IOSReliabilityWizardSheet: View {
                 .padding(16)
             }
             .background(QuranColors.bgPrimary.ignoresSafeArea())
-            .navigationTitle("معالج موثوقية المنبه")
+            .navigationTitle("إعدادات عمل المنبه")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

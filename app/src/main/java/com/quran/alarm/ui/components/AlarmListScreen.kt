@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -37,8 +39,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +53,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.quran.alarm.MainActivity
@@ -90,19 +91,32 @@ fun AlarmListScreen(
         modifier = modifier,
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = QuranColors.BgElevated
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f)
+                    ) {
                         Text(
                             text = "منبه القرآن الكريم",
                             fontWeight = FontWeight.Bold,
                             fontSize = 20.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             color = QuranColors.TextPrimary
                         )
                         val hasActiveCountdown = uiState.nextAlarmCountdown.isNotBlank() &&
                             !uiState.nextAlarmCountdown.contains("لا توجد")
                         if (hasActiveCountdown) {
-                            Spacer(modifier = Modifier.height(4.dp))
+                            Spacer(modifier = Modifier.height(6.dp))
                             Surface(
                                 shape = CircleShape,
                                 color = QuranColors.ActivePillBg,
@@ -112,32 +126,33 @@ fun AlarmListScreen(
                                     text = "⏰ ${uiState.nextAlarmCountdown}",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     color = QuranColors.ActivePillText,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
                         } else {
+                            Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = "لا توجد منبهات نشطة",
                                 fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 color = QuranColors.TextSecondary
                             )
                         }
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = QuranColors.BgElevated
-                ),
-                actions = {
+                    Spacer(modifier = Modifier.width(8.dp))
                     IconButton(onClick = { showOemWizard = true }) {
                         Icon(
                             imageVector = Icons.Default.Settings,
-                            contentDescription = "معالج موثوقية الجهاز",
+                            contentDescription = "إعدادات عمل المنبه",
                             tint = if (needsOemAttention) QuranColors.WarningOrange else QuranColors.TextSecondary
                         )
                     }
                 }
-            )
+            }
         },
         floatingActionButton = {
             FloatingActionButton(
@@ -163,17 +178,17 @@ fun AlarmListScreen(
             // 0. Core Alert Permissions Guidance Banner (only when at least one alarm is enabled)
             if (showCorePermissionsBanner) {
                 val bannerTitle = when {
-                    missingFullScreen && missingOverlay -> "مطلوب تفعيل إذنين أساسيين لعمل المنبه"
-                    missingFullScreen -> "مطلوب تفعيل إذن عرض ملء الشاشة"
-                    else -> "مطلوب تفعيل إذن الظهور فوق التطبيقات"
+                    missingFullScreen && missingOverlay -> "يلزم تفعيل إذنين لعمل المنبه"
+                    missingFullScreen -> "يلزم تفعيل إذن عرض ملء الشاشة"
+                    else -> "يلزم تفعيل إذن الظهور فوق التطبيقات"
                 }
                 val bannerBody = when {
                     missingFullScreen && missingOverlay ->
-                        "لضمان فتح شاشة المنبه بملء الشاشة وتشغيل وضع الإلزام عند الرنين، يرجى تفعيل «عرض ملء الشاشة» ثم «الظهور فوق التطبيقات»."
+                        "حتى تظهر شاشة المنبه عند الرنين، فعّل «عرض ملء الشاشة» و«الظهور فوق التطبيقات»."
                     missingFullScreen ->
-                        "لضمان فتح شاشة المنبه تلقائياً على شاشة القفل، يرجى تفعيل إذن عرض ملء الشاشة."
+                        "حتى تظهر شاشة المنبه على شاشة القفل، فعّل إذن عرض ملء الشاشة."
                     else ->
-                        "لضمان عمل وضع الإلزام ومنع تخطي الورد القرآني، يرجى تفعيل إذن الظهور فوق التطبيقات."
+                        "حتى تبقى شاشة الورد مفتوحة عند الرنين، فعّل إذن الظهور فوق التطبيقات."
                 }
                 val primaryButtonText = when {
                     missingFullScreen && missingOverlay -> "تفعيل عرض ملء الشاشة (1/2)"
@@ -187,18 +202,12 @@ fun AlarmListScreen(
                     border = BorderStroke(1.dp, QuranColors.WarningOrange.copy(alpha = 0.55f))
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(text = "💡", fontSize = 16.sp)
-                            Text(
-                                text = bannerTitle,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 15.sp,
-                                color = QuranColors.TextPrimary
-                            )
-                        }
+                        Text(
+                            text = bannerTitle,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp,
+                            color = QuranColors.TextPrimary
+                        )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = bannerBody,
@@ -235,7 +244,7 @@ fun AlarmListScreen(
                                 modifier = Modifier.height(40.dp)
                             ) {
                                 Text(
-                                    text = "معالج الجهاز",
+                                    text = "إعدادات الجهاز",
                                     fontSize = 12.sp,
                                     color = QuranColors.WarningOrange
                                 )
@@ -251,7 +260,7 @@ fun AlarmListScreen(
             val surahWird = uiState.surahWirdProgress
             if (khatma != null) {
                 WirdProgressCard(
-                    title = "📖 مسيرة ختمة القرآن الكريم",
+                    title = "تقدّم الختمة",
                     badgeText = "${khatma.progressPercentage.toInt()}% (صفحة ${khatma.currentStartPage} من 604)",
                     progress = (khatma.progressPercentage / 100f).coerceIn(0f, 1f),
                     summary = khatma.forecastSummary
@@ -259,7 +268,7 @@ fun AlarmListScreen(
                 Spacer(modifier = Modifier.height(12.dp))
             } else if (surahWird != null) {
                 WirdProgressCard(
-                    title = "📖 مسيرة الورد في سورة ${surahWird.surahName}",
+                    title = "تقدّم سورة ${surahWird.surahName}",
                     badgeText = "${surahWird.progressPercentage.toInt()}% (آية ${surahWird.currentStartAyah} من ${surahWird.totalAyahs})",
                     progress = (surahWird.progressPercentage / 100f).coerceIn(0f, 1f),
                     summary = surahWird.forecastSummary
@@ -280,7 +289,7 @@ fun AlarmListScreen(
                     color = QuranColors.TextPrimary
                 )
                 Text(
-                    text = "انقر على أي منبه لتعديله",
+                    text = "اضغط على المنبه لتعديله",
                     fontSize = 12.sp,
                     color = QuranColors.TextSecondary
                 )
@@ -322,7 +331,7 @@ fun AlarmListScreen(
                         )
                         Spacer(modifier = Modifier.height(14.dp))
                         Text(
-                            text = "ابدأ يومك بنور القرآن والبركة",
+                            text = "لا توجد منبهات بعد",
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = QuranColors.TextPrimary,
@@ -330,7 +339,7 @@ fun AlarmListScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "لم تقم بضبط أي منبه بعد. اضغط على زر (+) في الأسفل لضبط منبه الفجر ووردك القرآني اليومي مع ميزة تتبع التلاوة.",
+                            text = "اضغط على زر الإضافة بالأسفل لضبط أول منبه وتحديد وردك.",
                             fontSize = 13.sp,
                             color = QuranColors.TextSecondary,
                             textAlign = TextAlign.Center,

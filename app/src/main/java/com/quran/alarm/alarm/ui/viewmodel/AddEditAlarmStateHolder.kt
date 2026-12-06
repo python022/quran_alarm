@@ -9,6 +9,8 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import com.quran.alarm.alarm.domain.model.AlarmItem
 import com.quran.alarm.alarm.domain.model.AlarmSoundPresets
+import com.quran.alarm.alarm.domain.model.DailyAlarmTime
+import com.quran.alarm.alarm.domain.model.DailySchedulePreset
 import com.quran.alarm.alarm.domain.model.QuranStructure
 import com.quran.alarm.alarm.domain.model.WirdSelectionMode
 import com.quran.alarm.ui.AlarmUiFormatters
@@ -21,6 +23,8 @@ data class AlarmLabelPreset(
     companion object {
         val ALL_PRESETS = listOf(
             AlarmLabelPreset("صلاة الفجر والورد القرآني"),
+            AlarmLabelPreset("ورد الصلوات الخمس"),
+            AlarmLabelPreset("ورد الصباح والمساء"),
             AlarmLabelPreset("قيام الليل والورد القرآني"),
             AlarmLabelPreset("سورة الملك قبل النوم", fixedSurahNumber = 67),
             AlarmLabelPreset("سورة الكهف الجمعة", fixedSurahNumber = 18)
@@ -92,9 +96,166 @@ class AddEditAlarmStateHolder(
         WirdSelectionMode.PAGES
     }
 
-    var hour12 by mutableIntStateOf(AlarmUiFormatters.getHour12(initialHour24))
-    var minute by mutableIntStateOf(alarmToEdit?.minute ?: 0)
-    var isAm by mutableStateOf(AlarmUiFormatters.isAm(initialHour24))
+    var dailySlots by mutableStateOf(
+        alarmToEdit?.effectiveDailyTimes
+            ?: listOf(DailyAlarmTime(hour = initialHour24, minute = alarmToEdit?.minute ?: 0, isEnabled = true))
+    )
+        private set
+
+    var selectedSlotIndex by mutableIntStateOf(0)
+        private set
+
+    private var _hour12 by mutableIntStateOf(AlarmUiFormatters.getHour12(dailySlots.first().hour))
+    private var _minute by mutableIntStateOf(dailySlots.first().minute)
+    private var _isAm by mutableStateOf(AlarmUiFormatters.isAm(dailySlots.first().hour))
+
+    var hour12: Int
+        get() = _hour12
+        set(value) {
+            _hour12 = value
+            syncWheelToSelectedSlot()
+        }
+
+    var minute: Int
+        get() = _minute
+        set(value) {
+            _minute = value
+            syncWheelToSelectedSlot()
+        }
+
+    var isAm: Boolean
+        get() = _isAm
+        set(value) {
+            _isAm = value
+            syncWheelToSelectedSlot()
+        }
+
+    val isMultiTimeGroup: Boolean
+        get() = dailySlots.size > 1
+
+    val activeDailySessionsCount: Int
+        get() = dailySlots.count { it.isEnabled }.coerceAtLeast(1)
+
+    val selectedSlotLabel: String
+        get() = dailySlots.getOrNull(selectedSlotIndex)?.label.orEmpty()
+
+    private fun syncWheelToSelectedSlot() {
+        val idx = selectedSlotIndex.coerceIn(0, (dailySlots.size - 1).coerceAtLeast(0))
+        if (dailySlots.isEmpty()) return
+        val newHour24 = AlarmUiFormatters.toHour24(_hour12, _isAm)
+        val updated = dailySlots.toMutableList()
+        updated[idx] = updated[idx].copy(hour = newHour24, minute = _minute.coerceIn(0, 59))
+        dailySlots = updated
+    }
+
+    private fun loadWheelFromSlot(slot: DailyAlarmTime) {
+        _hour12 = AlarmUiFormatters.getHour12(slot.hour)
+        _minute = slot.minute
+        _isAm = AlarmUiFormatters.isAm(slot.hour)
+    }
+
+    fun selectDailySlot(index: Int) {
+        if (index !in dailySlots.indices) return
+        selectedSlotIndex = index
+        loadWheelFromSlot(dailySlots[index])
+    }
+
+    fun addDailySlot(): Boolean {
+        if (dailySlots.size >= AlarmItem.MAX_DAILY_TIMES) return false
+        val usedMinutes = dailySlots.map { it.minutesOfDay }.toSet()
+        val anchor = dailySlots.maxByOrNull { it.minutesOfDay }
+            ?: DailyAlarmTime(AlarmUiFormatters.toHour24(_hour12, _isAm), _minute)
+        var candidateMinutes = (anchor.minutesOfDay + 120) % 1440
+        var attempts = 0
+        while (candidateMinutes in usedMinutes && attempts < 48) {
+            candidateMinutes = (candidateMinutes + 30) % 1440
+            attempts++
+        }
+        if (candidateMinutes in usedMinutes) return false
+        val newSlot = DailyAlarmTime(
+            hour = candidateMinutes / 60,
+            minute = candidateMinutes % 60,
+            isEnabled = true
+        )
+        val updated = dailySlots + newSlot
+        dailySlots = updated
+        selectedSlotIndex = updated.lastIndex
+        loadWheelFromSlot(newSlot)
+        return true
+    }
+
+    fun removeDailySlot(index: Int) {
+        if (dailySlots.size <= 1 || index !in dailySlots.indices) return
+        val updated = dailySlots.toMutableList().apply { removeAt(index) }
+        if (updated.none { it.isEnabled }) {
+            updated[0] = updated[0].copy(isEnabled = true)
+        }
+        dailySlots = updated
+        val nextIndex = selectedSlotIndex.coerceAtMost(updated.lastIndex)
+        selectedSlotIndex = nextIndex
+        loadWheelFromSlot(updated[nextIndex])
+    }
+
+    fun toggleDailySlotEnabled(index: Int): Boolean {
+        if (index !in dailySlots.indices) return false
+        val current = dailySlots[index]
+        if (current.isEnabled && dailySlots.count { it.isEnabled } <= 1) {
+            return false
+        }
+        val updated = dailySlots.toMutableList()
+        updated[index] = current.copy(isEnabled = !current.isEnabled)
+        dailySlots = updated
+        return true
+    }
+
+    fun updateSelectedSlotLabel(rawLabel: String) {
+        if (selectedSlotIndex !in dailySlots.indices) return
+        val clean = rawLabel.take(DailyAlarmTime.MAX_SLOT_LABEL_LENGTH)
+        val updated = dailySlots.toMutableList()
+        updated[selectedSlotIndex] = updated[selectedSlotIndex].copy(label = clean.ifBlank { null })
+        dailySlots = updated
+    }
+
+    fun applyDailySchedulePreset(preset: DailySchedulePreset) {
+        dailySlots = preset.slots
+        selectedSlotIndex = 0
+        loadWheelFromSlot(preset.slots.first())
+        isSequential = true
+        if (label == "صلاة الفجر والورد القرآني" || label == "ورد القرآن الكريم") {
+            label = when (preset) {
+                DailySchedulePreset.FIVE_PRAYERS -> "ورد الصلوات الخمس"
+                DailySchedulePreset.MORNING_EVENING -> "ورد الصباح والمساء"
+                DailySchedulePreset.THREE_PERIODS -> "ورد اليوم المتسلسل"
+            }
+        }
+    }
+
+    fun generateIntervalSlots(intervalHours: Int, count: Int = 4) {
+        val safeInterval = intervalHours.coerceIn(1, 12)
+        val safeCount = count.coerceIn(2, AlarmItem.MAX_DAILY_TIMES)
+        val baseSlot = dailySlots.firstOrNull()
+            ?: DailyAlarmTime(AlarmUiFormatters.toHour24(_hour12, _isAm), _minute)
+        val generated = buildList {
+            for (step in 0 until safeCount) {
+                val totalMin = (baseSlot.minutesOfDay + step * safeInterval * 60) % 1440
+                add(DailyAlarmTime(hour = totalMin / 60, minute = totalMin % 60, isEnabled = true))
+            }
+        }
+        val normalized = AlarmItem.normalizeDailyTimes(generated)
+        dailySlots = normalized
+        selectedSlotIndex = 0
+        loadWheelFromSlot(normalized.first())
+        isSequential = true
+    }
+
+    fun resetToSingleTime() {
+        val currentSlot = dailySlots.getOrNull(selectedSlotIndex)
+            ?: DailyAlarmTime(AlarmUiFormatters.toHour24(_hour12, _isAm), _minute)
+        val single = DailyAlarmTime(hour = currentSlot.hour, minute = currentSlot.minute, isEnabled = true, label = null)
+        dailySlots = listOf(single)
+        selectedSlotIndex = 0
+        loadWheelFromSlot(single)
+    }
     var repeatDays by mutableStateOf(
         alarmToEdit?.repeatDays ?: setOf(
             Calendar.SUNDAY, Calendar.MONDAY, Calendar.TUESDAY, Calendar.WEDNESDAY,
@@ -371,13 +532,21 @@ class AddEditAlarmStateHolder(
             }
         }
 
-        val final24Hour = AlarmUiFormatters.toHour24(hour12, isAm)
+        val normalizedSlots = AlarmItem.normalizeDailyTimes(dailySlots)
+        val persistedDailyTimes = if (normalizedSlots.size > 1 || normalizedSlots.firstOrNull()?.label != null) {
+            normalizedSlots
+        } else {
+            emptyList()
+        }
+        val primarySlot = normalizedSlots.firstOrNull { it.isEnabled } ?: normalizedSlots.firstOrNull()
+        val final24Hour = primarySlot?.hour ?: AlarmUiFormatters.toHour24(hour12, isAm)
+        val finalMinute = primarySlot?.minute ?: minute
         val idToSave = alarmToEdit?.id ?: generateSafeAlarmId(existingAlarmIds)
 
         return AlarmItem(
             id = idToSave,
             hour = final24Hour,
-            minute = minute,
+            minute = finalMinute,
             repeatDays = repeatDays,
             isEnabled = true,
             isVibrationEnabled = isVibrate,
@@ -393,7 +562,8 @@ class AddEditAlarmStateHolder(
             isSequential = isSequential,
             wirdSurahNumber = savedSurahNumber,
             startAyah = savedStartAyah,
-            dailyAyahCount = savedDailyAyahCount
+            dailyAyahCount = savedDailyAyahCount,
+            dailyTimes = persistedDailyTimes
         )
     }
 
@@ -435,15 +605,40 @@ class AddEditAlarmStateHolder(
                         holder.volumeLevel,
                         holder.selectedSoundUri ?: "",
                         holder.selectedSoundTitle,
-                        holder.pendingCopiedPaths
+                        holder.pendingCopiedPaths,
+                        holder.dailySlots.map { slot ->
+                            "${slot.hour}|${slot.minute}|${if (slot.isEnabled) 1 else 0}|${slot.label.orEmpty()}"
+                        },
+                        holder.selectedSlotIndex
                     )
                 },
                 restore = { list ->
                     @Suppress("UNCHECKED_CAST")
                     AddEditAlarmStateHolder(alarmToEdit, existingAlarmIds).apply {
-                        hour12 = list[0] as Int
-                        minute = list[1] as Int
-                        isAm = list[2] as Boolean
+                        val rawSlots = if (list.size > 24) list[24] as List<String> else emptyList()
+                        if (rawSlots.isNotEmpty()) {
+                            val restoredSlots = rawSlots.mapNotNull { encoded ->
+                                val parts = encoded.split("|", limit = 4)
+                                if (parts.size >= 3) {
+                                    val h = parts[0].toIntOrNull()?.coerceIn(0, 23) ?: return@mapNotNull null
+                                    val m = parts[1].toIntOrNull()?.coerceIn(0, 59) ?: return@mapNotNull null
+                                    val en = parts[2] == "1"
+                                    val lbl = parts.getOrNull(3)?.takeIf { it.isNotBlank() }
+                                    DailyAlarmTime(hour = h, minute = m, isEnabled = en, label = lbl)
+                                } else {
+                                    null
+                                }
+                            }
+                            if (restoredSlots.isNotEmpty()) {
+                                dailySlots = restoredSlots
+                                val restoredIdx = if (list.size > 25) (list[25] as Int) else 0
+                                selectedSlotIndex = restoredIdx.coerceIn(0, restoredSlots.lastIndex)
+                            }
+                        }
+                        _hour12 = list[0] as Int
+                        _minute = list[1] as Int
+                        _isAm = list[2] as Boolean
+                        syncWheelToSelectedSlot()
                         repeatDays = (list[3] as List<Int>).toSet()
                         isVibrate = list[4] as Boolean
                         label = list[5] as String

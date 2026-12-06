@@ -14,8 +14,8 @@ import com.quran.alarm.alarm.data.storage.PersistedAlarmSession
 import com.quran.alarm.alarm.domain.model.AlarmItem
 import com.quran.alarm.alarm.domain.repository.AlarmRepository
 import com.quran.alarm.alarm.domain.scheduler.AlarmScheduler
-import com.quran.alarm.alarm.service.AlarmAlertPayload
 import com.quran.alarm.alarm.service.AlarmForegroundService
+import com.quran.alarm.alarm.service.toAlertPayload
 import java.util.Calendar
 
 /**
@@ -112,15 +112,24 @@ open class BootReceiver : BroadcastReceiver() {
             }
 
             val updatedAlarm = if (normalizedAlarm.repeatDays.isEmpty()) {
+                val nextSameDayOneShot = normalizedAlarm.getNextSameDayOneShotTriggerMillis(now)
                 val isExpired = (
                     normalizedAlarm.isOneShotExpired(now) ||
-                        (hadExpiredSnooze && normalizedAlarm.explicitTriggerMillis == null)
+                        (hadExpiredSnooze && normalizedAlarm.explicitTriggerMillis == null && nextSameDayOneShot == null)
                     ) && pendingSnooze == null
                 if (isExpired) {
                     // One-shot alarm (or its snooze) elapsed while phone was powered off: do NOT ring as ghost alarm
                     val disabled = normalizedAlarm.copy(isEnabled = false, snoozeTriggerMillis = null)
                     alarmsToPersist.add(disabled)
                     null
+                } else if (
+                    nextSameDayOneShot != null &&
+                    (normalizedAlarm.explicitTriggerMillis == null || normalizedAlarm.explicitTriggerMillis <= now) &&
+                    pendingSnooze == null
+                ) {
+                    val withNextSameDay = normalizedAlarm.copy(explicitTriggerMillis = nextSameDayOneShot)
+                    alarmsToPersist.add(withNextSameDay)
+                    withNextSameDay
                 } else {
                     if (normalizedAlarm.explicitTriggerMillis == null && pendingSnooze == null) {
                         val withExplicit = normalizedAlarm.copy(explicitTriggerMillis = normalizedAlarm.getNextTriggerMillis(now))
@@ -215,21 +224,4 @@ open class BootReceiver : BroadcastReceiver() {
             ContextCompat.startForegroundService(context, restoreIntent)
         }
     }
-
-    private fun PersistedAlarmSession.toAlertPayload(): AlarmAlertPayload = AlarmAlertPayload(
-        alarmId = alarmId,
-        label = label,
-        targetPage = startPage,
-        startPage = startPage,
-        pageCount = pageCount,
-        volumeLevel = volumeLevel,
-        isVibrate = isVibrate,
-        soundUri = soundUri,
-        isSnoozeTrigger = false,
-        isSnoozeEnabled = true,
-        isFreshTrigger = false,
-        wirdSurahNumber = wirdSurahNumber,
-        startAyah = startAyah,
-        dailyAyahCount = dailyAyahCount
-    )
 }

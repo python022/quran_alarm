@@ -56,9 +56,10 @@ public struct AddEditAlarmView: View {
     }
 
     public var body: some View {
+        let activeSessions = viewModel.activeDailySessionsCount
         let forecast = QuranStructure.calculateKhatmaForecast(
             startPage: viewModel.startPage,
-            dailyPages: viewModel.calculatedPageCount
+            dailyPages: viewModel.calculatedPageCount * activeSessions
         )
 
         ZStack {
@@ -69,17 +70,56 @@ public struct AddEditAlarmView: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("وقت المنبه")
+                        Text(
+                            viewModel.isMultiTimeGroup
+                                ? "وقت الموعد المحدد (\(viewModel.selectedSlotIndex + 1) من \(viewModel.dailySlots.count))"
+                                : "وقت المنبه"
+                        )
                             .font(QuranTypography.cairo(15, weight: .semibold))
                             .foregroundColor(QuranColors.textPrimary)
 
                         ModernIslamicTimePickerCard(
-                            hour12: $viewModel.hour12,
-                            minute: $viewModel.minute,
-                            isAm: $viewModel.isAm
+                            hour12: Binding(
+                                get: { viewModel.hour12 },
+                                set: { viewModel.setWheelHour12($0) }
+                            ),
+                            minute: Binding(
+                                get: { viewModel.minute },
+                                set: { viewModel.setWheelMinute($0) }
+                            ),
+                            isAm: Binding(
+                                get: { viewModel.isAm },
+                                set: { viewModel.setWheelIsAm($0) }
+                            )
                         )
 
                         countdownText
+
+                        DailyTimeGroupSection(
+                            dailySlots: viewModel.dailySlots,
+                            selectedSlotIndex: viewModel.selectedSlotIndex,
+                            selectedSlotLabel: viewModel.selectedSlotLabel,
+                            onSelectSlot: { viewModel.selectDailySlot($0) },
+                            onAddSlot: {
+                                if !viewModel.addDailySlot() {
+                                    viewModel.validationBannerMessage = "الحد الأقصى 12 موعداً في اليوم الواحد"
+                                } else {
+                                    viewModel.validationBannerMessage = nil
+                                }
+                            },
+                            onRemoveSlot: { viewModel.removeDailySlot($0) },
+                            onToggleSlotEnabled: { idx in
+                                if !viewModel.toggleDailySlotEnabled(idx) {
+                                    viewModel.validationBannerMessage = "يجب إبقاء وقت واحد مفعّل على الأقل، أو أوقف المنبه بالكامل من القائمة"
+                                } else {
+                                    viewModel.validationBannerMessage = nil
+                                }
+                            },
+                            onSlotLabelChanged: { viewModel.updateSelectedSlotLabel($0) },
+                            onApplyPreset: { viewModel.applyDailySchedulePreset($0) },
+                            onGenerateEveryFourHours: { viewModel.generateIntervalSlots(intervalHours: 4, count: 4) },
+                            onResetSingleTime: { viewModel.resetToSingleTime() }
+                        )
 
                         WirdConfigurationSection(
                             selectionMode: viewModel.selectionMode,
@@ -97,6 +137,7 @@ public struct AddEditAlarmView: View {
                             isAyahModeActive: viewModel.isAyahModeActive,
                             isSequential: viewModel.isSequential,
                             calculatedPageCount: viewModel.calculatedPageCount,
+                            activeDailySessionsCount: activeSessions,
                             forecast: forecast,
                             onSelectMode: viewModel.syncPagesToMode,
                             onStartSurahSelected: viewModel.selectStartSurah,
@@ -120,7 +161,7 @@ public struct AddEditAlarmView: View {
 
                         let soundSummary = "\(AlarmUiFormatters.formatCompactSoundTitle(viewModel.selectedSoundTitle)) • \(Int(viewModel.volumeLevel))%\(viewModel.isVibrate ? " • اهتزاز" : "")"
                         CollapsibleSettingCard(
-                            title: "🔔 النغمة والصوت",
+                            title: "النغمة والصوت",
                             summary: soundSummary,
                             isExpanded: isSoundSectionExpanded,
                             accessibilityId: "section_sound",
@@ -155,7 +196,7 @@ public struct AddEditAlarmView: View {
                         }
 
                         CollapsibleSettingCard(
-                            title: "🔁 التكرار",
+                            title: "التكرار",
                             summary: AlarmUiFormatters.formatRepeatDays(viewModel.repeatDays),
                             isExpanded: isRepeatSectionExpanded,
                             accessibilityId: "section_repeat",
@@ -165,7 +206,7 @@ public struct AddEditAlarmView: View {
                         }
 
                         CollapsibleSettingCard(
-                            title: "🏷️ تسمية المنبه",
+                            title: "تسمية المنبه",
                             summary: viewModel.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "ورد القرآن الكريم" : viewModel.label,
                             isExpanded: isLabelSectionExpanded,
                             accessibilityId: "section_label",
@@ -267,16 +308,21 @@ public struct AddEditAlarmView: View {
             allowsMultipleSelection: false
         ) { result in
             if case .success(let urls) = result, let pickedURL = urls.first {
-                if let imported = CustomSoundStorage.importAudio(from: pickedURL) {
-                    if let copied = imported.copiedURL {
-                        viewModel.pendingCopiedURLs.append(copied)
+                Task.detached(priority: .userInitiated) {
+                    let imported = CustomSoundStorage.importAudio(from: pickedURL)
+                    await MainActor.run {
+                        if let imported {
+                            if let copied = imported.copiedURL {
+                                viewModel.pendingCopiedURLs.append(copied)
+                            }
+                            viewModel.selectedSoundUri = imported.uriString
+                            viewModel.selectedSoundTitle = AlarmUiFormatters.formatCompactSoundTitle(imported.displayName)
+                            viewModel.validationBannerMessage = nil
+                            playPreview(uriStr: imported.uriString)
+                        } else {
+                            viewModel.validationBannerMessage = "تعذر فتح الملف. اختر ملفاً صوتياً بحجم يقل عن 15 ميجابايت"
+                        }
                     }
-                    viewModel.selectedSoundUri = imported.uriString
-                    viewModel.selectedSoundTitle = AlarmUiFormatters.formatCompactSoundTitle(imported.displayName)
-                    viewModel.validationBannerMessage = nil
-                    playPreview(uriStr: imported.uriString)
-                } else {
-                    viewModel.validationBannerMessage = "تعذر اختيار الملف: تأكد أنه ملف صوتي صالح بحجم أقل من 15 ميجابايت"
                 }
             }
         }
@@ -287,11 +333,11 @@ public struct AddEditAlarmView: View {
         }
         .onDisappear {
             stopPreview()
-            let keptPath = viewModel.isAlarmSaved ? viewModel.selectedSoundUri.flatMap { URL(string: $0)?.path } : nil
+            let keptPath = viewModel.isAlarmSaved
+                ? viewModel.selectedSoundUri.flatMap { CustomSoundStorage.resolveSafeCustomSoundURL(uriString: $0)?.path }
+                : nil
             for url in viewModel.pendingCopiedURLs where url.path != keptPath {
-                if let uri = url.absoluteString as String? {
-                    CustomSoundStorage.deleteIfUnused(uriString: uri, stillReferenced: false)
-                }
+                CustomSoundStorage.deleteIfUnused(uriString: url.absoluteString, stillReferenced: false)
             }
         }
     }
@@ -309,7 +355,7 @@ public struct AddEditAlarmView: View {
             }
             .accessibilityLabel("رجوع")
 
-            Text(viewModel.isEditMode ? "تعديل منبه الورد القرآني" : "ضبط منبه الورد القرآني")
+            Text(viewModel.isEditMode ? "تعديل المنبه" : "منبه جديد")
                 .font(QuranTypography.cairo(18, weight: .bold))
                 .foregroundColor(QuranColors.textPrimary)
                 .lineLimit(1)
@@ -339,8 +385,17 @@ public struct AddEditAlarmView: View {
     }
 
     private var countdownText: some View {
-        let current24 = AlarmUiFormatters.toHour24(hour12: viewModel.hour12, isAm: viewModel.isAm)
-        let previewAlarm = AlarmItem(id: 0, hour: current24, minute: viewModel.minute, repeatDays: viewModel.repeatDays)
+        let normalizedSlots = AlarmItem.normalizeDailyTimes(viewModel.dailySlots)
+        let primarySlot = normalizedSlots.first(where: \.isEnabled) ?? normalizedSlots.first
+        let current24 = primarySlot?.hour ?? AlarmUiFormatters.toHour24(hour12: viewModel.hour12, isAm: viewModel.isAm)
+        let currentMin = primarySlot?.minute ?? viewModel.minute
+        let previewAlarm = AlarmItem(
+            id: 0,
+            hour: current24,
+            minute: currentMin,
+            repeatDays: viewModel.repeatDays,
+            dailyTimes: normalizedSlots.count > 1 ? normalizedSlots : []
+        )
         let trigger = previewAlarm.getNextTriggerMillis()
         let dayName: String? = (1...6).contains(viewModel.repeatDays.count)
             ? AlarmUiFormatters.getDayName(
@@ -363,7 +418,7 @@ public struct AddEditAlarmView: View {
         HStack(spacing: 10) {
             Button {
                 if viewModel.isCurrentRangeInverted {
-                    viewModel.validationBannerMessage = "لا يمكن حفظ نطاق معكوس: يجب أن تكون البداية قبل أو مساوية للنهاية"
+                    viewModel.validationBannerMessage = "يجب أن تكون البداية قبل النهاية أو مساوية لها"
                 } else {
                     viewModel.validationBannerMessage = nil
                     showSaveConfirmDialog = true
@@ -438,7 +493,7 @@ public struct AddEditAlarmView: View {
         return ZStack {
             Color.black.opacity(0.65).ignoresSafeArea()
             VStack(alignment: .leading, spacing: 12) {
-                Text("تأكيد حجم الورد قبل الحفظ")
+                Text("تأكيد حجم الورد")
                     .font(QuranTypography.cairo(18, weight: .bold))
                     .foregroundColor(QuranColors.textPrimary)
 
@@ -446,10 +501,14 @@ public struct AddEditAlarmView: View {
                     Text("النطاق المختار: \(rangeText)")
                         .font(QuranTypography.cairo(14, weight: .semibold))
                         .foregroundColor(QuranColors.textPrimary)
-                    Text("عدد الصفحات الإجمالي: \(AlarmUiFormatters.formatPagesCount(count))")
+                    Text(
+                        viewModel.activeDailySessionsCount > 1
+                            ? "في كل موعد: \(AlarmUiFormatters.formatPagesCount(count)) • مجموع اليوم (\(viewModel.activeDailySessionsCount) مواقيت): \(AlarmUiFormatters.formatPagesCount(count * viewModel.activeDailySessionsCount))"
+                            : "عدد الصفحات: \(AlarmUiFormatters.formatPagesCount(count))"
+                    )
                         .font(QuranTypography.cairo(13, weight: .medium))
                         .foregroundColor(QuranColors.activePillText)
-                    Text("الوقت التقريبي للقراءة: \(estimatedTime)")
+                    Text("وقت القراءة في كل موعد: \(estimatedTime)")
                         .font(QuranTypography.cairo(13, weight: .medium))
                         .foregroundColor(QuranColors.goldBadgeText)
                 }
@@ -466,8 +525,8 @@ public struct AddEditAlarmView: View {
                     let warnColor = isVeryLarge ? QuranColors.dangerRed : QuranColors.warningOrange
                     let warnBg = isVeryLarge ? QuranColors.dangerRedBg : QuranColors.warningOrangeBg
                     let warnMsg = isVeryLarge
-                        ? "تحذير: حجم الورد كبير جداً (\(AlarmUiFormatters.formatPagesCount(count)))! لن يتم إغلاق شاشة المنبه إلا بعد إتمام قراءة هذا الورد كاملاً."
-                        : "تنبيه: الورد المختار كبير نسبياً (\(AlarmUiFormatters.formatPagesCount(count))). يرجى التأكد قبل الحفظ."
+                        ? "الورد طويل (\(AlarmUiFormatters.formatPagesCount(count)))، ولن يُغلق المنبه حتى تكمل قراءته."
+                        : "الورد طويل (\(AlarmUiFormatters.formatPagesCount(count)))، راجعه قبل الحفظ."
                     Text(warnMsg)
                         .font(QuranTypography.cairo(13, weight: .semibold))
                         .foregroundColor(warnColor)
@@ -531,7 +590,7 @@ public struct AddEditAlarmView: View {
                     .font(QuranTypography.cairo(18, weight: .bold))
                     .foregroundColor(QuranColors.textPrimary)
 
-                Text("هل أنت متأكد من حذف منبه (\(editAlarm.label)) المقرر في \(AlarmUiFormatters.formatTime12Hour(hour: editAlarm.hour, minute: editAlarm.minute))؟")
+                Text("هل تريد حذف منبه (\(editAlarm.label)) الساعة \(AlarmUiFormatters.formatTime12Hour(hour: editAlarm.hour, minute: editAlarm.minute))؟")
                     .font(QuranTypography.cairo(14, weight: .regular))
                     .foregroundColor(QuranColors.textSecondary)
 
@@ -646,7 +705,7 @@ private struct PageDirectInputModal: View {
                     .font(QuranTypography.cairo(18, weight: .bold))
                     .foregroundColor(QuranColors.textPrimary)
 
-                Text("أدخل رقم الصفحة المطلوبة (من \(minAllowedPage) إلى \(QuranStructure.totalPages)):")
+                Text("أدخل رقم الصفحة (من \(minAllowedPage) إلى \(QuranStructure.totalPages)):")
                     .font(QuranTypography.cairo(13, weight: .regular))
                     .foregroundColor(QuranColors.textSecondary)
 
@@ -681,11 +740,11 @@ private struct PageDirectInputModal: View {
                     Button {
                         let normalized = AlarmUiFormatters.normalizeDigitsToASCII(inputText)
                         guard let parsed = Int(normalized), (1...QuranStructure.totalPages).contains(parsed) else {
-                            errorMessage = "يرجى إدخال رقم صفحة صحيح بين 1 و \(QuranStructure.totalPages)"
+                            errorMessage = "أدخل رقم صفحة بين 1 و \(QuranStructure.totalPages)"
                             return
                         }
                         guard parsed >= minAllowedPage else {
-                            errorMessage = "يجب أن تكون صفحة النهاية (\(parsed)) مساوية أو بعد صفحة البداية (\(minAllowedPage))"
+                            errorMessage = "يجب أن تكون صفحة النهاية (\(parsed)) بعد صفحة البداية (\(minAllowedPage)) أو مساوية لها"
                             return
                         }
                         onConfirmPage(parsed)

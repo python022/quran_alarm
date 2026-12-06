@@ -20,62 +20,60 @@ import java.io.File
 class VibrationAndAudioEnforcerTest {
 
     @Test
-    fun vibratorManager_initialStateIsNotVibrating() {
-        val manager = AlarmVibratorManager(
-            context = RuntimeEnvironment.getApplication(),
-            vibratorProvider = { null }
-        )
+    fun vibratorManager_startAndStopVibration_updatesState() {
+        val manager = AlarmVibratorManager(context = RuntimeEnvironment.getApplication())
+        assertFalse(manager.isVibrating)
+        manager.startVibration()
+        assertTrue(manager.isVibrating)
+        manager.stopVibration()
         assertFalse(manager.isVibrating)
     }
 
     @Test
     fun volumeEnforcer_initialStateIsNotEnforcing() {
-        val enforcer = VolumeEnforcer(
-            context = RuntimeEnvironment.getApplication(),
-            audioManagerProvider = { null }
-        )
+        val enforcer = VolumeEnforcer(context = RuntimeEnvironment.getApplication())
         assertFalse(enforcer.isEnforcing)
     }
 
     @Test
-    fun volumeEnforcer_startEnforcing_setsTargetVolumePercentage() {
-        val enforcer = VolumeEnforcer(
-            context = RuntimeEnvironment.getApplication(),
-            audioManagerProvider = { null }
-        )
-        enforcer.startEnforcing(volumePercent = 45)
-        assertTrue(enforcer.isEnforcing)
-        assertEquals(45, enforcer.targetVolumePercent)
+    fun volumeEnforcer_enforcesConfiguredVolumeBothUpAndDown_andRestoresOnStop() {
+        val context = RuntimeEnvironment.getApplication()
+        val sysAudio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val maxVol = sysAudio.getStreamMaxVolume(AudioManager.STREAM_ALARM)
 
-        enforcer.stopEnforcing()
-        assertFalse(enforcer.isEnforcing)
+        // Case 1: System volume is at max (100%), user configured 20% -> must LOWER stream volume
+        sysAudio.setStreamVolume(AudioManager.STREAM_ALARM, maxVol, 0)
+        val lowerEnforcer = VolumeEnforcer(context)
+        lowerEnforcer.startEnforcing(volumePercent = 20)
+        val expectedLow = ((maxVol * 20 + 99) / 100).coerceIn(1, maxVol)
+        assertEquals(expectedLow, sysAudio.getStreamVolume(AudioManager.STREAM_ALARM))
+        lowerEnforcer.stopEnforcing()
+        assertEquals(maxVol, sysAudio.getStreamVolume(AudioManager.STREAM_ALARM))
+
+        // Case 2: System volume is low (1), user configured 100% -> must RAISE and lock volume
+        sysAudio.setStreamVolume(AudioManager.STREAM_ALARM, 1, 0)
+        val raiseEnforcer = VolumeEnforcer(context)
+        raiseEnforcer.startEnforcing(volumePercent = 100)
+        assertEquals(maxVol, sysAudio.getStreamVolume(AudioManager.STREAM_ALARM))
+
+        // Simulate user pressing volume down -> enforceTargetVolume restores it
+        sysAudio.setStreamVolume(AudioManager.STREAM_ALARM, 1, 0)
+        raiseEnforcer.enforceTargetVolume()
+        assertEquals(maxVol, sysAudio.getStreamVolume(AudioManager.STREAM_ALARM))
+
+        raiseEnforcer.stopEnforcing()
+        assertEquals(1, sysAudio.getStreamVolume(AudioManager.STREAM_ALARM))
     }
 
     @Test
     fun volumeEnforcer_clampsInvalidVolumePercentages() {
-        val enforcer = VolumeEnforcer(
-            context = RuntimeEnvironment.getApplication(),
-            audioManagerProvider = { null }
-        )
+        val enforcer = VolumeEnforcer(context = RuntimeEnvironment.getApplication())
         enforcer.startEnforcing(volumePercent = -10)
         assertEquals(1, enforcer.targetVolumePercent)
 
         enforcer.startEnforcing(volumePercent = 250)
         assertEquals(100, enforcer.targetVolumePercent)
-    }
-
-    @Test
-    fun volumeEnforcer_restoresOriginalAlarmStreamVolumeOnStop() {
-        val context = RuntimeEnvironment.getApplication()
-        val sysAudio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        sysAudio.setStreamVolume(AudioManager.STREAM_ALARM, 2, 0)
-
-        val enforcer = VolumeEnforcer(context)
-        enforcer.startEnforcing(volumePercent = 100)
-        assertTrue(sysAudio.getStreamVolume(AudioManager.STREAM_ALARM) > 2)
-
         enforcer.stopEnforcing()
-        assertEquals(2, sysAudio.getStreamVolume(AudioManager.STREAM_ALARM))
     }
 
     @Test

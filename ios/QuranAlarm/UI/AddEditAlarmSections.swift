@@ -1,5 +1,146 @@
 import SwiftUI
 
+struct DailyTimeGroupSection: View {
+    let dailySlots: [DailyAlarmTime]
+    let selectedSlotIndex: Int
+    let selectedSlotLabel: String
+    let onSelectSlot: (Int) -> Void
+    let onAddSlot: () -> Void
+    let onRemoveSlot: (Int) -> Void
+    let onToggleSlotEnabled: (Int) -> Void
+    let onSlotLabelChanged: (String) -> Void
+    let onApplyPreset: (DailySchedulePreset) -> Void
+    let onGenerateEveryFourHours: () -> Void
+    let onResetSingleTime: () -> Void
+
+    var body: some View {
+        let isMulti = dailySlots.count > 1
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("مواعيد اليوم (مجموعة المنبه)")
+                    .font(QuranTypography.cairo(15, weight: .semibold))
+                    .foregroundColor(QuranColors.textPrimary)
+                Text("أضف أكثر من وقت في اليوم الواحد ليكمل المنبه الورد بالتسلسل مع كل موعد.")
+                    .font(QuranTypography.cairo(12, weight: .regular))
+                    .foregroundColor(QuranColors.textSecondary)
+            }
+
+            FlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                QuranSelectablePill(
+                    text: "وقت واحد",
+                    selected: !isMulti,
+                    fontSize: 12,
+                    onClick: onResetSingleTime
+                )
+                ForEach(DailySchedulePreset.allCases) { preset in
+                    let matches = dailySlots.count == preset.slots.count
+                        && zip(dailySlots, preset.slots).allSatisfy { $0.label == $1.label && $0.minutesOfDay == $1.minutesOfDay }
+                    QuranSelectablePill(
+                        text: preset.titleArabic,
+                        selected: matches,
+                        fontSize: 12,
+                        onClick: { onApplyPreset(preset) }
+                    )
+                }
+                QuranSelectablePill(
+                    text: "كل 4 ساعات",
+                    selected: false,
+                    fontSize: 12,
+                    onClick: onGenerateEveryFourHours
+                )
+                if dailySlots.count < AlarmItem.maxDailyTimes {
+                    QuranSelectablePill(
+                        text: "+ إضافة وقت",
+                        selected: false,
+                        fontSize: 12,
+                        onClick: onAddSlot
+                    )
+                }
+            }
+
+            if isMulti {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("اضغط على أي موعد لضبط ساعته من العجلة بالأعلى:")
+                        .font(QuranTypography.cairo(12, weight: .regular))
+                        .foregroundColor(QuranColors.textSecondary)
+
+                    FlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                        ForEach(Array(dailySlots.enumerated()), id: \.offset) { idx, slot in
+                            let chipText = slot.isEnabled
+                                ? AlarmUiFormatters.formatDailySlotChip(slot)
+                                : "\(AlarmUiFormatters.formatDailySlotChip(slot)) (متوقف)"
+                            QuranSelectablePill(
+                                text: chipText,
+                                selected: idx == selectedSlotIndex,
+                                fontSize: 12,
+                                onClick: { onSelectSlot(idx) }
+                            )
+                        }
+                    }
+
+                    if dailySlots.indices.contains(selectedSlotIndex) {
+                        let currentSlot = dailySlots[selectedSlotIndex]
+                        TextField("اسم الموعد (اختياري، مثل: الفجر)", text: Binding(
+                            get: { selectedSlotLabel },
+                            set: { onSlotLabelChanged($0) }
+                        ))
+                        .font(QuranTypography.cairo(13, weight: .medium))
+                        .foregroundColor(QuranColors.textPrimary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(QuranColors.bgCard)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(QuranColors.borderSubtle, lineWidth: 1)
+                        )
+
+                        HStack {
+                            Toggle(
+                                "",
+                                isOn: Binding(
+                                    get: { currentSlot.isEnabled },
+                                    set: { _ in onToggleSlotEnabled(selectedSlotIndex) }
+                                )
+                            )
+                            .labelsHidden()
+                            .toggleStyle(QuranSwitchToggleStyle())
+
+                            Text(currentSlot.isEnabled ? "هذا الموعد مفعّل" : "هذا الموعد متوقف")
+                                .font(QuranTypography.cairo(13, weight: .medium))
+                                .foregroundColor(currentSlot.isEnabled ? QuranColors.textPrimary : QuranColors.textMuted)
+
+                            Spacer()
+
+                            Button {
+                                onRemoveSlot(selectedSlotIndex)
+                            } label: {
+                                Text("حذف الموعد")
+                                    .font(QuranTypography.cairo(12, weight: .semibold))
+                                    .foregroundColor(QuranColors.dangerRed)
+                            }
+                        }
+                    }
+                }
+                .padding(12)
+                .background(QuranColors.bgElevated)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(QuranColors.borderSubtle, lineWidth: 1)
+                )
+            }
+        }
+        .padding(14)
+        .background(QuranColors.bgCard)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(QuranColors.borderSubtle, lineWidth: 1)
+        )
+    }
+}
+
 struct WirdConfigurationSection: View {
     let selectionMode: WirdSelectionMode
     let selectedStartSurah: Int
@@ -16,6 +157,7 @@ struct WirdConfigurationSection: View {
     let isAyahModeActive: Bool
     let isSequential: Bool
     let calculatedPageCount: Int
+    var activeDailySessionsCount: Int = 1
     let forecast: KhatmaForecast
 
     let onSelectMode: (WirdSelectionMode) -> Void
@@ -39,7 +181,7 @@ struct WirdConfigurationSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("📖 تحديد الورد القرآني")
+            Text("الورد القرآني")
                 .font(QuranTypography.cairo(15, weight: .semibold))
                 .foregroundColor(QuranColors.textPrimary)
 
@@ -110,18 +252,19 @@ struct WirdConfigurationSection: View {
                 startPage: startPage,
                 endPage: endPage,
                 calculatedPageCount: calculatedPageCount,
+                activeDailySessionsCount: activeDailySessionsCount,
                 forecast: forecast
             )
 
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(isSequential ? "الورد المتسلسل التلقائي" : "ورد ثابت محدد")
+                    Text(isSequential ? "ورد متسلسل" : "ورد ثابت")
                         .font(QuranTypography.cairo(14, weight: .semibold))
                         .foregroundColor(QuranColors.textPrimary)
                     Text(
                         isSequential
-                            ? "يتقدم تلقائياً كل يوم للصفحات التالية لختم المصحف"
-                            : "قراءة نفس السور أو الصفحات يومياً دون تقدم"
+                            ? "ينتقل تلقائياً للصفحات التالية في كل مرة"
+                            : "يكرر نفس الصفحات في كل مرة"
                     )
                     .font(QuranTypography.cairo(12, weight: .regular))
                     .foregroundColor(QuranColors.textSecondary)
@@ -381,6 +524,7 @@ struct WirdLivePreviewBox: View {
     let startPage: Int
     let endPage: Int
     let calculatedPageCount: Int
+    var activeDailySessionsCount: Int = 1
     let forecast: KhatmaForecast
 
     var body: some View {
@@ -407,7 +551,7 @@ struct WirdLivePreviewBox: View {
                 let surahForecast = QuranStructure.calculateSurahWirdForecast(
                     surahNumber: selectedStartSurah,
                     startAyah: safeStart,
-                    dailyAyahs: safeDaily
+                    dailyAyahs: safeDaily * max(activeDailySessionsCount, 1)
                 )
                 let estimatedTime = AlarmUiFormatters.formatEstimatedReadingTime(
                     pageCount: calculatedPageCount,
@@ -418,10 +562,10 @@ struct WirdLivePreviewBox: View {
                     ? "صفحة \(startPage) (صفحة واحدة)"
                     : "ص \(startPage)-\(endPage) (\(AlarmUiFormatters.formatPagesCount(calculatedPageCount)))"
 
-                Text("معاينة الورد: سورة \(sameSurah.nameArabic) • من آية \(safeStart) إلى آية \(safeEnd) (\(AlarmUiFormatters.formatAyahsCount(safeDaily)) • \(pagesLabel))")
+                Text("الورد: سورة \(sameSurah.nameArabic) • من آية \(safeStart) إلى آية \(safeEnd) (\(AlarmUiFormatters.formatAyahsCount(safeDaily)) • \(pagesLabel))")
                     .font(QuranTypography.cairo(13, weight: .semibold))
                     .foregroundColor(QuranColors.textPrimary)
-                Text("⏱ الوقت التقريبي للقراءة: \(estimatedTime)")
+                Text("الوقت التقريبي: \(estimatedTime)")
                     .font(QuranTypography.cairo(12, weight: .medium))
                     .foregroundColor(QuranColors.activePillText)
                 Text(surahForecast.forecastSummary)
@@ -431,10 +575,14 @@ struct WirdLivePreviewBox: View {
                 let rangeSummary = AlarmUiFormatters.formatPageRangeSummary(startPage: startPage, endPage: endPage)
                 let estimatedTime = AlarmUiFormatters.formatEstimatedReadingTime(pageCount: calculatedPageCount)
 
-                Text("معاينة الورد: \(rangeSummary)")
+                Text("الورد: \(rangeSummary)")
                     .font(QuranTypography.cairo(13, weight: .semibold))
                     .foregroundColor(QuranColors.textPrimary)
-                Text("📊 إجمالي الورد: \(AlarmUiFormatters.formatPagesCount(calculatedPageCount)) • ⏱ الوقت التقريبي: \(estimatedTime)")
+                Text(
+                    activeDailySessionsCount > 1
+                        ? "في كل موعد: \(AlarmUiFormatters.formatPagesCount(calculatedPageCount)) (\(estimatedTime)) • مجموع اليوم: \(AlarmUiFormatters.formatPagesCount(calculatedPageCount * activeDailySessionsCount))"
+                        : "عدد الصفحات: \(AlarmUiFormatters.formatPagesCount(calculatedPageCount)) • وقت القراءة: \(estimatedTime)"
+                )
                     .font(QuranTypography.cairo(12, weight: .medium))
                     .foregroundColor(QuranColors.activePillText)
                 Text(forecast.forecastSummary)
@@ -443,11 +591,11 @@ struct WirdLivePreviewBox: View {
             }
 
             if isVeryLarge {
-                Text("⚠ تنبيه: الورد كبير جداً (\(AlarmUiFormatters.formatPagesCount(calculatedPageCount)))، وقد يتطلب وقتاً طويلاً لإتمامه قبل إغلاق المنبه.")
+                Text("الورد طويل (\(AlarmUiFormatters.formatPagesCount(calculatedPageCount)))، وسيأخذ وقتاً قبل إغلاق المنبه.")
                     .font(QuranTypography.cairo(12, weight: .semibold))
                     .foregroundColor(QuranColors.dangerRed)
             } else if isModeratelyLarge {
-                Text("⚠ ملاحظة: حجم الورد كبير نسبياً (\(AlarmUiFormatters.formatPagesCount(calculatedPageCount))).")
+                Text("الورد طويل (\(AlarmUiFormatters.formatPagesCount(calculatedPageCount))).")
                     .font(QuranTypography.cairo(12, weight: .medium))
                     .foregroundColor(QuranColors.warningOrange)
             }
@@ -497,7 +645,7 @@ struct AlarmAudioAndSoundSection: View {
             .tint(QuranColors.ctaBg)
 
             Toggle(isOn: $isVibrate) {
-                Text("الاهتزاز المتواصل")
+                Text("الاهتزاز")
                     .font(QuranTypography.cairo(14, weight: .medium))
                     .foregroundColor(QuranColors.textPrimary)
                 Spacer()
@@ -527,7 +675,7 @@ struct AlarmAudioAndSoundSection: View {
                     }
                 }
 
-                Text("النغمات المتاحة:")
+                Text("اختر نغمة")
                     .font(QuranTypography.cairo(12, weight: .regular))
                     .foregroundColor(QuranColors.textSecondary)
 
@@ -560,7 +708,7 @@ struct AlarmAudioAndSoundSection: View {
                     )
                 }
 
-                Text("ملاحظة: يعتمد صوت المنبه على مستوى صوت الجهاز، وتُشغّل النغمات المخصصة لأول 28 ثانية على شاشة القفل وكاملةً داخل التطبيق.")
+                Text("يتبع صوت المنبه مستوى صوت الآيفون. تعمل النغمات المخصصة 28 ثانية على شاشة القفل، وتعمل كاملة داخل التطبيق.")
                     .font(QuranTypography.cairo(11, weight: .regular))
                     .foregroundColor(QuranColors.textSecondary)
                     .lineSpacing(2)
@@ -660,11 +808,11 @@ struct LabelSelectionContent: View {
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("الوصف المخصص")
+                Text("اسم المنبه")
                     .font(QuranTypography.cairo(12, weight: .regular))
                     .foregroundColor(QuranColors.textSecondary)
 
-                TextField("أدخل تسمية المنبه...", text: Binding(
+                TextField("اكتب اسماً للمنبه (مثل: ورد الصلوات)", text: Binding(
                     get: { label },
                     set: { label = String($0.prefix(AlarmItem.maxLabelLength)) }
                 ))

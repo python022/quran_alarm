@@ -1,6 +1,8 @@
 package com.quran.alarm.ui.components
 
 import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.media.RingtoneManager
 import android.net.Uri
@@ -68,6 +70,7 @@ import androidx.core.content.ContextCompat
 import com.quran.alarm.alarm.audio.SmartAlarmAudioManager
 import com.quran.alarm.alarm.data.storage.CustomSoundStorage
 import com.quran.alarm.alarm.domain.model.AlarmItem
+import com.quran.alarm.alarm.domain.model.DailySchedulePreset
 import com.quran.alarm.alarm.domain.model.QuranStructure
 import com.quran.alarm.alarm.service.AlarmAlertIntentFactory
 import com.quran.alarm.alarm.service.AlarmForegroundService
@@ -177,7 +180,7 @@ fun AddEditAlarmScreen(
         onDispose {
             stopPreview()
             audioManager.destroy()
-            val isConfigChange = (context as? Activity)?.isChangingConfigurations == true
+            val isConfigChange = context.findActivity()?.isChangingConfigurations == true
             if (!isConfigChange) {
                 val keptPath = if (isAlarmSaved) {
                     holder.selectedSoundUri?.let { runCatching { Uri.parse(it).path }.getOrNull() }
@@ -217,7 +220,7 @@ fun AddEditAlarmScreen(
                 } else {
                     Toast.makeText(
                         context,
-                        "تعذر اختيار الملف: تأكد أنه ملف صوتي صالح بحجم أقل من 15 ميجابايت",
+                        "تعذر فتح الملف. اختر ملفاً صوتياً بحجم يقل عن 15 ميجابايت",
                         Toast.LENGTH_SHORT
                     ).show()
                 }
@@ -273,14 +276,18 @@ fun AddEditAlarmScreen(
 
     val calculatedPageCount = holder.calculatedPageCount
     val effectiveEndPage = holder.effectiveEndPage
-    val forecast = QuranStructure.calculateKhatmaForecast(holder.startPage, calculatedPageCount)
+    val activeDailySessions = holder.activeDailySessionsCount
+    val forecast = QuranStructure.calculateKhatmaForecast(
+        startPage = holder.startPage,
+        dailyPages = calculatedPageCount * activeDailySessions
+    )
 
     fun persistAndSave() {
         if (isSaving) return
         if (holder.isCurrentRangeInverted) {
             Toast.makeText(
                 context,
-                "لا يمكن حفظ نطاق معكوس: يجب أن تكون البداية قبل أو مساوية للنهاية",
+                "يجب أن تكون البداية قبل النهاية أو مساوية لها",
                 Toast.LENGTH_SHORT
             ).show()
             return
@@ -317,7 +324,7 @@ fun AddEditAlarmScreen(
                 if (savedAlarm == null) {
                     Toast.makeText(
                         context,
-                        "لا يمكن حفظ نطاق معكوس: يجب أن تكون البداية قبل أو مساوية للنهاية",
+                        "يجب أن تكون البداية قبل النهاية أو مساوية لها",
                         Toast.LENGTH_SHORT
                     ).show()
                     return@launch
@@ -352,7 +359,7 @@ fun AddEditAlarmScreen(
                 },
                 title = {
                     Text(
-                        text = if (holder.isEditMode) "تعديل منبه الورد القرآني" else "ضبط منبه الورد القرآني",
+                        text = if (holder.isEditMode) "تعديل المنبه" else "منبه جديد",
                         color = QuranColors.TextPrimary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 18.sp,
@@ -443,7 +450,7 @@ fun AddEditAlarmScreen(
                             if (holder.isCurrentRangeInverted) {
                                 Toast.makeText(
                                     context,
-                                    "لا يمكن حفظ نطاق معكوس: يجب أن تكون البداية قبل أو مساوية للنهاية",
+                                    "يجب أن تكون البداية قبل النهاية أو مساوية لها",
                                     Toast.LENGTH_SHORT
                                 ).show()
                             } else {
@@ -501,7 +508,11 @@ fun AddEditAlarmScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "وقت المنبه",
+                text = if (holder.isMultiTimeGroup) {
+                    "وقت الموعد المحدد (${holder.selectedSlotIndex + 1} من ${holder.dailySlots.size})"
+                } else {
+                    "وقت المنبه"
+                },
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = QuranColors.TextPrimary
@@ -516,9 +527,24 @@ fun AddEditAlarmScreen(
                 onAmPmToggle = { holder.isAm = it }
             )
 
-            val (nextTriggerMillis, targetDayName) = remember(holder.hour12, holder.minute, holder.isAm, holder.repeatDays) {
-                val current24 = AlarmUiFormatters.toHour24(holder.hour12, holder.isAm)
-                val previewAlarm = AlarmItem(id = 0, hour = current24, minute = holder.minute, repeatDays = holder.repeatDays)
+            val (nextTriggerMillis, targetDayName) = remember(
+                holder.hour12,
+                holder.minute,
+                holder.isAm,
+                holder.repeatDays,
+                holder.dailySlots
+            ) {
+                val normalizedSlots = AlarmItem.normalizeDailyTimes(holder.dailySlots)
+                val primarySlot = normalizedSlots.firstOrNull { it.isEnabled } ?: normalizedSlots.firstOrNull()
+                val current24 = primarySlot?.hour ?: AlarmUiFormatters.toHour24(holder.hour12, holder.isAm)
+                val currentMin = primarySlot?.minute ?: holder.minute
+                val previewAlarm = AlarmItem(
+                    id = 0,
+                    hour = current24,
+                    minute = currentMin,
+                    repeatDays = holder.repeatDays,
+                    dailyTimes = if (normalizedSlots.size > 1) normalizedSlots else emptyList()
+                )
                 val trigger = previewAlarm.getNextTriggerMillis()
                 val dayName = if (holder.repeatDays.isNotEmpty() && holder.repeatDays.size < 7) {
                     val targetCal = Calendar.getInstance().apply { timeInMillis = trigger }
@@ -540,6 +566,36 @@ fun AddEditAlarmScreen(
                 modifier = Modifier.fillMaxWidth()
             )
 
+            DailyTimeGroupSection(
+                dailySlots = holder.dailySlots,
+                selectedSlotIndex = holder.selectedSlotIndex,
+                selectedSlotLabel = holder.selectedSlotLabel,
+                onSelectSlot = holder::selectDailySlot,
+                onAddSlot = {
+                    if (!holder.addDailySlot()) {
+                        Toast.makeText(
+                            context,
+                            "الحد الأقصى 12 موعداً في اليوم الواحد",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                },
+                onRemoveSlot = holder::removeDailySlot,
+                onToggleSlotEnabled = { idx ->
+                    if (!holder.toggleDailySlotEnabled(idx)) {
+                        Toast.makeText(
+                            context,
+                            "يجب إبقاء وقت واحد مفعّل على الأقل، أو أوقف المنبه بالكامل من القائمة",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                },
+                onSlotLabelChanged = holder::updateSelectedSlotLabel,
+                onApplyPreset = holder::applyDailySchedulePreset,
+                onGenerateEveryFourHours = { holder.generateIntervalSlots(intervalHours = 4, count = 4) },
+                onResetSingleTime = holder::resetToSingleTime
+            )
+
             WirdConfigurationSection(
                 selectionMode = holder.selectionMode,
                 selectedStartSurah = holder.selectedStartSurah,
@@ -556,6 +612,7 @@ fun AddEditAlarmScreen(
                 isAyahModeActive = holder.isAyahModeActive,
                 isSequential = holder.isSequential,
                 calculatedPageCount = calculatedPageCount,
+                activeDailySessionsCount = activeDailySessions,
                 forecast = forecast,
                 onSelectMode = holder::syncPagesToMode,
                 onStartSurahSelected = holder::selectStartSurah,
@@ -579,7 +636,7 @@ fun AddEditAlarmScreen(
 
             val soundSummary = "${AlarmUiFormatters.formatCompactSoundTitle(holder.selectedSoundTitle)} • ${holder.volumeLevel.toInt()}%${if (holder.isVibrate) " • اهتزاز" else ""}"
             CollapsibleSettingCard(
-                title = "🔔 النغمة والصوت",
+                title = "النغمة والصوت",
                 summary = soundSummary,
                 isExpanded = isSoundSectionExpanded,
                 onToggle = { isSoundSectionExpanded = !isSoundSectionExpanded }
@@ -622,7 +679,7 @@ fun AddEditAlarmScreen(
             }
 
             CollapsibleSettingCard(
-                title = "🔁 التكرار",
+                title = "التكرار",
                 summary = AlarmUiFormatters.formatRepeatDays(holder.repeatDays),
                 isExpanded = isRepeatSectionExpanded,
                 onToggle = { isRepeatSectionExpanded = !isRepeatSectionExpanded }
@@ -635,7 +692,7 @@ fun AddEditAlarmScreen(
             }
 
             CollapsibleSettingCard(
-                title = "🏷️ تسمية المنبه",
+                title = "تسمية المنبه",
                 summary = holder.label.ifBlank { "ورد القرآن الكريم" },
                 isExpanded = isLabelSectionExpanded,
                 onToggle = { isLabelSectionExpanded = !isLabelSectionExpanded }
@@ -743,7 +800,7 @@ fun AddEditAlarmScreen(
             title = {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     Text(
-                        text = "تأكيد حجم الورد قبل الحفظ",
+                        text = "تأكيد حجم الورد",
                         color = QuranColors.TextPrimary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 18.sp
@@ -771,13 +828,17 @@ fun AddEditAlarmScreen(
                                     lineHeight = 20.sp
                                 )
                                 Text(
-                                    text = "عدد الصفحات الإجمالي: ${AlarmUiFormatters.formatPagesCount(calculatedPageCount)}",
+                                    text = if (activeDailySessions > 1) {
+                                        "في كل موعد: ${AlarmUiFormatters.formatPagesCount(calculatedPageCount)} • مجموع اليوم ($activeDailySessions مواقيت): ${AlarmUiFormatters.formatPagesCount(calculatedPageCount * activeDailySessions)}"
+                                    } else {
+                                        "عدد الصفحات: ${AlarmUiFormatters.formatPagesCount(calculatedPageCount)}"
+                                    },
                                     color = QuranColors.ActivePillText,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium
                                 )
                                 Text(
-                                    text = "الوقت التقريبي للقراءة: $estimatedTime",
+                                    text = "وقت القراءة في كل موعد: $estimatedTime",
                                     color = QuranColors.GoldBadgeText,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium
@@ -789,9 +850,9 @@ fun AddEditAlarmScreen(
                             val warnColor = if (isVeryLarge) QuranColors.DangerRed else QuranColors.WarningOrange
                             val warnBg = if (isVeryLarge) QuranColors.DangerRedBg else QuranColors.WarningOrangeBg
                             val warnMsg = if (isVeryLarge) {
-                                "تحذير: حجم الورد كبير جداً (${AlarmUiFormatters.formatPagesCount(calculatedPageCount)})! لن يتم إغلاق شاشة المنبه إلا بعد إتمام قراءة هذا الورد كاملاً."
+                                "الورد طويل (${AlarmUiFormatters.formatPagesCount(calculatedPageCount)})، ولن يُغلق المنبه حتى تكمل قراءته."
                             } else {
-                                "تنبيه: الورد المختار كبير نسبياً (${AlarmUiFormatters.formatPagesCount(calculatedPageCount)}). يرجى التأكد قبل الحفظ."
+                                "الورد طويل (${AlarmUiFormatters.formatPagesCount(calculatedPageCount)})، راجعه قبل الحفظ."
                             }
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
@@ -866,7 +927,7 @@ fun AddEditAlarmScreen(
             text = {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     Text(
-                        text = "هل أنت متأكد من حذف منبه (${alarmToEdit.label}) المقرر في ${AlarmUiFormatters.formatTime12Hour(alarmToEdit.hour, alarmToEdit.minute)}؟",
+                        text = "هل تريد حذف منبه (${alarmToEdit.label}) الساعة ${AlarmUiFormatters.formatTime12Hour(alarmToEdit.hour, alarmToEdit.minute)}؟",
                         color = QuranColors.TextSecondary,
                         fontSize = 14.sp,
                         lineHeight = 20.sp
@@ -913,4 +974,10 @@ fun AddAlarmDialog(
         onSave = onSave,
         onDelete = onDelete
     )
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

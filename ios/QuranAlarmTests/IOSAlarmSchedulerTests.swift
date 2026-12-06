@@ -167,4 +167,99 @@ final class IOSAlarmSchedulerTests: XCTestCase {
         XCTAssertNotNil(center.pendingRequests["quran_alarm_99_repeat_daily_0"])
         XCTAssertNotNil(center.pendingRequests["quran_alarm_100_repeat_daily_0"])
     }
+
+    func testPersistedKnownScheduledIdsCancelOrphansAfterAppRestart() {
+        let suiteName = "test.scheduler.orphans.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let center = MockUserNotificationCenter()
+        let now = Date(timeIntervalSince1970: 1_795_000_000)
+
+        let firstRunScheduler = IOSAlarmSchedulerImpl(
+            center: center,
+            isUITestMode: false,
+            nowProvider: { now },
+            userDefaults: defaults
+        )
+        let alarm = AlarmItem(
+            id: 77,
+            hour: 5,
+            minute: 30,
+            repeatDays: Set(1...7),
+            isEnabled: true
+        )
+        firstRunScheduler.rescheduleAll([alarm])
+        XCTAssertNotNil(center.pendingRequests["quran_alarm_77_repeat_daily_0"])
+
+        // Simulate app termination + fresh launch where alarm 77 was deleted/expired
+        let restartedScheduler = IOSAlarmSchedulerImpl(
+            center: center,
+            isUITestMode: false,
+            nowProvider: { now },
+            userDefaults: defaults
+        )
+        restartedScheduler.rescheduleAll([])
+        XCTAssertTrue(
+            center.pendingRequests.isEmpty,
+            "Restarted scheduler must cancel orphaned notifications for previously scheduled alarm IDs"
+        )
+    }
+
+    func testMidnight2359PostTriggerWindowRecognizesPreviousDayOccurrence() {
+        let center = MockUserNotificationCenter()
+        let cal = AlarmItem.gregorianCalendar()
+        // 00:00:20 on Sunday Nov 29, 2026 -> 80 seconds after Saturday 23:59:00
+        let now = cal.date(from: DateComponents(year: 2026, month: 11, day: 29, hour: 0, minute: 0, second: 20))!
+        let scheduler = IOSAlarmSchedulerImpl(center: center, isUITestMode: false, nowProvider: { now })
+
+        let lateAlarm = AlarmItem(
+            id: 88,
+            hour: 23,
+            minute: 59,
+            repeatDays: Set(1...7),
+            isEnabled: true
+        )
+        scheduler.schedule(lateAlarm)
+
+        // +30s (23:59:30) and +60s (00:00:00) have already elapsed -> repeating daily follow-ups scheduled
+        XCTAssertNotNil(center.pendingRequests["quran_alarm_88_repeat_daily_f1"])
+        XCTAssertNotNil(center.pendingRequests["quran_alarm_88_repeat_daily_f2"])
+        // +90s (00:00:30) is still 10s ahead -> must use non-repeating next occurrence so it doesn't re-fire now
+        XCTAssertNil(center.pendingRequests["quran_alarm_88_repeat_daily_f3"])
+        XCTAssertNotNil(center.pendingRequests["quran_alarm_88_repeat_next_3"])
+    }
+
+    func testMultiTimeDailyAlarmGroupSchedulesSlotIdentifiersAndCancelsCleanly() {
+        let center = MockUserNotificationCenter()
+        let cal = AlarmItem.gregorianCalendar()
+        let now = cal.date(from: DateComponents(year: 2026, month: 11, day: 28, hour: 4, minute: 0, second: 0))!
+        let scheduler = IOSAlarmSchedulerImpl(center: center, isUITestMode: false, nowProvider: { now })
+
+        let prayerGroup = AlarmItem(
+            id: 50,
+            hour: 5,
+            minute: 0,
+            repeatDays: Set(1...7),
+            isEnabled: true,
+            label: "ورد الصلوات",
+            dailyTimes: DailySchedulePreset.fivePrayers.slots
+        )
+        scheduler.schedule(prayerGroup)
+
+        for idx in 0..<5 {
+            XCTAssertNotNil(center.pendingRequests["quran_alarm_50_s\(idx)_repeat_daily_0"])
+            XCTAssertNotNil(center.pendingRequests["quran_alarm_50_s\(idx)_repeat_daily_f1"])
+        }
+        XCTAssertEqual(center.pendingRequests["quran_alarm_50_s1_repeat_daily_0"]?.content.title, "ورد الصلوات • الظهر")
+
+        scheduler.cancelFollowUps(alarmId: 50)
+        for idx in 0..<5 {
+            XCTAssertNotNil(center.pendingRequests["quran_alarm_50_s\(idx)_repeat_daily_0"])
+            XCTAssertNil(center.pendingRequests["quran_alarm_50_s\(idx)_repeat_daily_f1"])
+        }
+
+        scheduler.cancel(alarmId: 50)
+        XCTAssertTrue(center.pendingRequests.isEmpty)
+    }
 }

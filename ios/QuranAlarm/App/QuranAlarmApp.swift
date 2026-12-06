@@ -13,9 +13,14 @@ public struct QuranAlarmApp: App {
     public init() {
         QuranTypography.registerFontsIfNeeded()
 
+        #if DEBUG
         let args = ProcessInfo.processInfo.arguments
         let uiTestMode = args.contains("-UITestMode")
         let resetState = args.contains("-UITestResetState")
+        #else
+        let uiTestMode = false
+        let resetState = false
+        #endif
 
         let repo = AlarmRepositoryImpl()
         let sessionStore = AlarmSessionStore()

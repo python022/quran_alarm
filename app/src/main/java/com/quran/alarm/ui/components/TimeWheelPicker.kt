@@ -82,11 +82,11 @@ fun ModernIslamicTimePickerCard(
         ) {
             val hour24 = AlarmUiFormatters.toHour24(hour12, isAm)
             val timeBadge = when {
-                hour24 in 0..2 || hour24 >= 22 -> "🌙 ثلث الليل الآخر (قيام الليل)"
-                hour24 in 3..6 -> "🌅 وقت السحر وصلاة الفجر"
-                hour24 in 7..11 -> "☀️ صباحاً"
-                hour24 in 12..16 -> "☀️ ظهراً ومساءً"
-                else -> "🌆 مساءً"
+                hour24 in 0..2 || hour24 >= 22 -> "ليلاً (قيام الليل)"
+                hour24 in 3..6 -> "وقت السحر والفجر"
+                hour24 in 7..11 -> "صباحاً"
+                hour24 in 12..16 -> "ظهراً وعصراً"
+                else -> "مساءً"
             }
 
             GoldBadgeSurface(

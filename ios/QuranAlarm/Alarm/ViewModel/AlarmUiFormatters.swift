@@ -114,6 +114,21 @@ public enum AlarmUiFormatters {
         return "\(ayahs) آية"
     }
 
+    public static func formatDailySessionsCount(_ count: Int) -> String {
+        if count <= 1 { return "وقت واحد يومياً" }
+        if count == 2 { return "مرتان يومياً" }
+        if (3...10).contains(count) { return "\(count) مواقيت يومياً" }
+        return "\(count) وقتاً يومياً"
+    }
+
+    public static func formatDailySlotChip(_ slot: DailyAlarmTime) -> String {
+        let timeText = formatTime12Hour(hour: slot.hour, minute: slot.minute)
+        if let lbl = slot.label?.trimmingCharacters(in: .whitespacesAndNewlines), !lbl.isEmpty {
+            return "\(lbl) \(timeText)"
+        }
+        return timeText
+    }
+
     public static func formatEstimatedReadingTime(
         pageCount: Int,
         ayahCount: Int? = nil,

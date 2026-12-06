@@ -122,7 +122,9 @@ class SmartAlarmAudioManager(
                 return
             }
 
-            mediaPlayer = MediaPlayer().apply {
+            val player = MediaPlayer()
+            mediaPlayer = player
+            player.apply {
                 setAudioAttributes(createAlarmAudioAttributes())
                 configureDataSource(this, alarmUri, rawResId)
                 isLooping = true
@@ -163,6 +165,7 @@ class SmartAlarmAudioManager(
             currentVolume = 1.0f
             _playbackState.value = AudioPlaybackState.BLARING
         } catch (_: Exception) {
+            releaseMediaPlayerSafely()
             if (!fallbackFromCustomTone(customToneUri, volumeLevel, manageSystemStreamVolume)) {
                 fallbackToToneGenerator(manageSystemStreamVolume)
             }
@@ -239,7 +242,9 @@ class SmartAlarmAudioManager(
 
         try {
             applyAlarmStreamVolumeIfNeeded()
-            mediaPlayer = MediaPlayer().apply {
+            val player = MediaPlayer()
+            mediaPlayer = player
+            player.apply {
                 setAudioAttributes(createAlarmAudioAttributes())
                 configureDataSource(this, uri, rawResId)
                 isLooping = false
@@ -304,6 +309,11 @@ class SmartAlarmAudioManager(
                 player.setDataSource(context, uri)
             }.isSuccess
             if (uriSucceeded) return
+            // Reset player out of any dirty/error state before falling back to raw resource
+            runCatching {
+                player.reset()
+                player.setAudioAttributes(createAlarmAudioAttributes())
+            }
         }
         if (rawResId != null) {
             context.resources.openRawResourceFd(rawResId)?.use { afd ->
@@ -312,6 +322,19 @@ class SmartAlarmAudioManager(
             }
         }
         throw IllegalStateException("Unable to configure audio data source for uri=$uri rawResId=$rawResId")
+    }
+
+    private fun releaseMediaPlayerSafely() {
+        try {
+            mediaPlayer?.let {
+                if (it.isPlaying) {
+                    it.stop()
+                }
+                it.reset()
+                it.release()
+            }
+        } catch (_: Exception) {}
+        mediaPlayer = null
     }
 
     private fun createAlarmAudioAttributes(): AudioAttributes {

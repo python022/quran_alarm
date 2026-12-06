@@ -30,26 +30,38 @@ private actor PageDecodeActor {
 }
 
 /// High-performance page image manager for the 604 Madinah Mushaf WebP pages.
-/// Backed by Foundation `NSCache` with an explicit memory budget (default 32 MB) and cooperative cancellation.
-public final class QuranPageManager: NSObject, NSCacheDelegate {
+/// Backed by a single-lock deterministic LRU cache with an explicit memory budget (default 32 MB),
+/// automatic memory-warning eviction, and cooperative cancellation — free of NSCache AB-BA deadlocks.
+public final class QuranPageManager: NSObject {
     public static let pagesAssetSubdir = "quran/pages"
     public static let estimatedPageBytes = 1260 * 2038 * 2
 
     private let maxCacheMemoryBytes: Int
     private let bundle: Bundle
-    private let nsCache = NSCache<NSNumber, CachedPageEntry>()
     private let decodeActor = PageDecodeActor()
-    private let trackingLock = NSRecursiveLock()
-    private var trackedEntryBytes: [Int: Int] = [:]
-    private var trackedOrder: [Int] = []
+    private let cacheLock = NSLock()
+    private var entriesByPage: [Int: CachedPageEntry] = [:]
+    private var lruOrder: [Int] = []
     private var currentCacheBytes: Int = 0
+    private var memoryWarningObserver: NSObjectProtocol?
 
     public init(maxCacheMemoryBytes: Int = 32 * 1024 * 1024, bundle: Bundle = .main) {
         self.maxCacheMemoryBytes = max(1, maxCacheMemoryBytes)
         self.bundle = bundle
         super.init()
-        self.nsCache.totalCostLimit = self.maxCacheMemoryBytes
-        self.nsCache.delegate = self
+        self.memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.clearCache()
+        }
+    }
+
+    deinit {
+        if let observer = memoryWarningObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
     }
 
     public static func getPageFileName(_ pageNumber: Int) -> String {
@@ -74,10 +86,17 @@ public final class QuranPageManager: NSObject, NSCacheDelegate {
 
     public func getPageImageSync(_ pageNumber: Int) -> UIImage? {
         let safePage = min(max(pageNumber, 1), 604)
-        let key = NSNumber(value: safePage)
-        if let cached = nsCache.object(forKey: key) {
+
+        cacheLock.lock()
+        if let cached = entriesByPage[safePage] {
+            if let idx = lruOrder.firstIndex(of: safePage) {
+                lruOrder.remove(at: idx)
+                lruOrder.append(safePage)
+            }
+            cacheLock.unlock()
             return cached.image
         }
+        cacheLock.unlock()
 
         guard let url = pageURL(for: safePage),
               let image = decodeWebP(at: url) else {
@@ -89,24 +108,22 @@ public final class QuranPageManager: NSObject, NSCacheDelegate {
             return image
         }
 
-        trackingLock.lock()
-        while currentCacheBytes + entryBytes > maxCacheMemoryBytes, !trackedOrder.isEmpty {
-            let oldest = trackedOrder.removeFirst()
-            nsCache.removeObject(forKey: NSNumber(value: oldest))
-            if let removed = trackedEntryBytes.removeValue(forKey: oldest) {
-                currentCacheBytes = max(0, currentCacheBytes - removed)
+        let entry = CachedPageEntry(page: safePage, image: image, bytes: entryBytes)
+        cacheLock.lock()
+        if let existing = entriesByPage.removeValue(forKey: safePage) {
+            currentCacheBytes = max(0, currentCacheBytes - existing.bytes)
+            lruOrder.removeAll { $0 == safePage }
+        }
+        while currentCacheBytes + entryBytes > maxCacheMemoryBytes, !lruOrder.isEmpty {
+            let oldest = lruOrder.removeFirst()
+            if let removed = entriesByPage.removeValue(forKey: oldest) {
+                currentCacheBytes = max(0, currentCacheBytes - removed.bytes)
             }
         }
-        if let existing = trackedEntryBytes.removeValue(forKey: safePage) {
-            currentCacheBytes = max(0, currentCacheBytes - existing)
-            trackedOrder.removeAll { $0 == safePage }
-        }
-        let entry = CachedPageEntry(page: safePage, image: image, bytes: entryBytes)
-        trackedEntryBytes[safePage] = entryBytes
-        trackedOrder.append(safePage)
+        entriesByPage[safePage] = entry
+        lruOrder.append(safePage)
         currentCacheBytes += entryBytes
-        nsCache.setObject(entry, forKey: key, cost: entryBytes)
-        trackingLock.unlock()
+        cacheLock.unlock()
 
         return image
     }
@@ -117,46 +134,34 @@ public final class QuranPageManager: NSObject, NSCacheDelegate {
 
     public func trimToSize(maxBytes: Int) {
         let targetMax = max(0, maxBytes)
-        trackingLock.lock()
-        defer { trackingLock.unlock() }
-        while currentCacheBytes > targetMax, !trackedOrder.isEmpty {
-            let oldest = trackedOrder.removeFirst()
-            nsCache.removeObject(forKey: NSNumber(value: oldest))
-            if let removed = trackedEntryBytes.removeValue(forKey: oldest) {
-                currentCacheBytes = max(0, currentCacheBytes - removed)
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        while currentCacheBytes > targetMax, !lruOrder.isEmpty {
+            let oldest = lruOrder.removeFirst()
+            if let removed = entriesByPage.removeValue(forKey: oldest) {
+                currentCacheBytes = max(0, currentCacheBytes - removed.bytes)
             }
         }
     }
 
     public func clearCache() {
-        trackingLock.lock()
-        nsCache.removeAllObjects()
-        trackedEntryBytes.removeAll()
-        trackedOrder.removeAll()
+        cacheLock.lock()
+        entriesByPage.removeAll()
+        lruOrder.removeAll()
         currentCacheBytes = 0
-        trackingLock.unlock()
+        cacheLock.unlock()
     }
 
     public func getCacheSizeBytes() -> Int {
-        trackingLock.lock()
-        defer { trackingLock.unlock() }
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
         return currentCacheBytes
     }
 
     public func getCachedPagesCount() -> Int {
-        trackingLock.lock()
-        defer { trackingLock.unlock() }
-        return trackedEntryBytes.count
-    }
-
-    public func cache(_ cache: NSCache<AnyObject, AnyObject>, willEvictObject obj: Any) {
-        guard let evicted = obj as? CachedPageEntry else { return }
-        trackingLock.lock()
-        if let removed = trackedEntryBytes.removeValue(forKey: evicted.page) {
-            currentCacheBytes = max(0, currentCacheBytes - removed)
-            trackedOrder.removeAll { $0 == evicted.page }
-        }
-        trackingLock.unlock()
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return entriesByPage.count
     }
 
     private func decodeWebP(at url: URL) -> UIImage? {

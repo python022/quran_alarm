@@ -13,6 +13,7 @@ public struct ImportedAudioResult {
 /// and generates a <= 28s Linear PCM `.caf` notification sound in `Library/Sounds` for lock-screen delivery.
 public enum CustomSoundStorage {
     public static let customSoundsDirName = "custom_sounds"
+    public static let customSoundURIScheme = "custom_sound://"
     public static let maxCustomAudioBytes: Int64 = 15 * 1024 * 1024
     public static let maxNotificationDurationSeconds: Double = 28.0
     public static let notificationFadeStartSeconds: Double = 26.5
@@ -56,6 +57,33 @@ public enum CustomSoundStorage {
         fileManager: FileManager = .default,
         customSoundsDirOverride: URL? = nil
     ) -> URL? {
+        let dirURL = customSoundsDirectory(
+            fileManager: fileManager,
+            customSoundsDirOverride: customSoundsDirOverride
+        )
+        let dirPath = dirURL.standardizedFileURL.resolvingSymlinksInPath().path
+        let prefix = dirPath.hasSuffix("/") ? dirPath : dirPath + "/"
+
+        // 1. Container-independent URI format (`custom_sound://<filename>`) that survives iOS app updates
+        if uriString.hasPrefix(customSoundURIScheme) {
+            let fileName = String(uriString.dropFirst(customSoundURIScheme.count))
+            guard !fileName.isEmpty,
+                  !fileName.contains("/"),
+                  !fileName.contains("\\"),
+                  !fileName.contains(".."),
+                  !fileName.contains("?"),
+                  !fileName.contains("#"),
+                  fileName != "." else {
+                return nil
+            }
+            let targetURL = dirURL.appendingPathComponent(fileName).standardizedFileURL.resolvingSymlinksInPath()
+            guard targetURL.path.hasPrefix(prefix), fileManager.fileExists(atPath: targetURL.path) else {
+                return nil
+            }
+            return targetURL
+        }
+
+        // 2. Legacy `file://` URI support + automatic container-UUID migration after app updates
         guard let parsed = URL(string: uriString),
               parsed.scheme?.lowercased() == "file",
               parsed.host == nil || parsed.host?.isEmpty == true,
@@ -64,16 +92,23 @@ public enum CustomSoundStorage {
             return nil
         }
 
-        let dirPath = customSoundsDirectory(
-            fileManager: fileManager,
-            customSoundsDirOverride: customSoundsDirOverride
-        ).standardizedFileURL.resolvingSymlinksInPath().path
         let targetURL = parsed.standardizedFileURL.resolvingSymlinksInPath()
-        let prefix = dirPath.hasSuffix("/") ? dirPath : dirPath + "/"
-        guard targetURL.path.hasPrefix(prefix), fileManager.fileExists(atPath: targetURL.path) else {
-            return nil
+        if targetURL.path.hasPrefix(prefix), fileManager.fileExists(atPath: targetURL.path) {
+            return targetURL
         }
-        return targetURL
+
+        // If the iOS container UUID changed after an app update, resolve the filename inside the current custom_sounds dir
+        let marker = "/\(customSoundsDirName)/"
+        if let range = targetURL.path.range(of: marker) {
+            let relative = String(targetURL.path[range.upperBound...])
+            if !relative.isEmpty && !relative.contains("/") && !relative.contains("..") {
+                let migratedURL = dirURL.appendingPathComponent(relative).standardizedFileURL.resolvingSymlinksInPath()
+                if migratedURL.path.hasPrefix(prefix), fileManager.fileExists(atPath: migratedURL.path) {
+                    return migratedURL
+                }
+            }
+        }
+        return nil
     }
 
     public static func notificationSoundFileName(
@@ -161,7 +196,7 @@ public enum CustomSoundStorage {
             return ImportedAudioResult(
                 copiedURL: targetURL,
                 notificationCAFURL: createdCAF ? targetCAFURL : nil,
-                uriString: targetURL.absoluteString,
+                uriString: "\(customSoundURIScheme)\(targetURL.lastPathComponent)",
                 displayName: displayName
             )
         } catch {

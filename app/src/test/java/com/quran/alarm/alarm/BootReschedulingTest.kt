@@ -149,13 +149,15 @@ class BootReschedulingTest {
         val repo = TestAlarmRepository()
         val scheduler = TestAlarmScheduler()
 
-        // One-shot alarm without explicitTriggerMillis (legacy/cleared) scheduled for an earlier hour (i.e., tomorrow)
-        val now = java.util.Calendar.getInstance()
-        val earlierHour = (now.get(java.util.Calendar.HOUR_OF_DAY) + 23) % 24
+        // One-shot alarm without explicitTriggerMillis (legacy/cleared) scheduled for 1 hour ago
+        // Using Calendar.add(HOUR_OF_DAY, -1) avoids wrap-around edge cases between 00:00 and 00:59.
+        val pastCal = java.util.Calendar.getInstance().apply {
+            add(java.util.Calendar.HOUR_OF_DAY, -1)
+        }
         val overnightAlarm = AlarmItem(
             id = 98,
-            hour = earlierHour,
-            minute = 0,
+            hour = pastCal.get(java.util.Calendar.HOUR_OF_DAY),
+            minute = pastCal.get(java.util.Calendar.MINUTE),
             repeatDays = emptySet(),
             isEnabled = true,
             explicitTriggerMillis = null

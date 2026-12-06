@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import com.quran.alarm.alarm.data.storage.CustomSoundStorage
 import com.quran.alarm.alarm.data.storage.DirectBootStorageHelper
 import com.quran.alarm.alarm.domain.model.AlarmItem
+import com.quran.alarm.alarm.domain.model.DailyAlarmTime
 import com.quran.alarm.alarm.domain.model.QuranStructure
 import com.quran.alarm.alarm.domain.repository.AlarmRepository
 import org.json.JSONArray
@@ -149,6 +150,19 @@ class AlarmRepositoryImpl(
             if (alarm.wirdSurahNumber != null) put("wirdSurahNumber", alarm.wirdSurahNumber)
             if (alarm.startAyah != null) put("startAyah", alarm.startAyah)
             if (alarm.dailyAyahCount != null) put("dailyAyahCount", alarm.dailyAyahCount)
+            if (alarm.dailyTimes.isNotEmpty()) {
+                val slotsArray = JSONArray()
+                for (slot in alarm.effectiveDailyTimes) {
+                    val slotObj = JSONObject().apply {
+                        put("hour", slot.hour)
+                        put("minute", slot.minute)
+                        put("isEnabled", slot.isEnabled)
+                        if (slot.label != null) put("label", slot.label)
+                    }
+                    slotsArray.put(slotObj)
+                }
+                put("dailyTimes", slotsArray)
+            }
         }.toString()
     }
 
@@ -164,43 +178,61 @@ class AlarmRepositoryImpl(
                 }
             }
             val page = obj.optInt("targetPage", 1)
-            buildSanitizedAlarmItem(
-                id = id,
-                hour = obj.optInt("hour", 5),
-                minute = obj.optInt("minute", 0),
-                repeatDays = repeatDays,
-                isEnabled = obj.optBoolean("isEnabled", true),
-                isVibrate = obj.optBoolean("isVibrationEnabled", true),
-                label = obj.optString("label", "ورد القرآن الكريم"),
-                targetPage = page,
-                startPage = obj.optInt("startPage", page),
-                pageCount = obj.optInt("pageCount", 5),
-                volume = obj.optInt("volumeLevel", 100),
-                soundUri = if (obj.has("soundUri") && !obj.isNull("soundUri")) obj.optString("soundUri") else null,
-                soundTitle = if (obj.has("soundTitle") && !obj.isNull("soundTitle")) obj.optString("soundTitle") else null,
-                isSequential = obj.optBoolean("isSequential", true),
-                explicitTime = if (obj.has("explicitTriggerMillis") && !obj.isNull("explicitTriggerMillis")) {
-                    obj.optLong("explicitTriggerMillis")
-                } else {
-                    null
-                },
-                snoozeTime = if (obj.has("snoozeTriggerMillis") && !obj.isNull("snoozeTriggerMillis")) {
-                    obj.optLong("snoozeTriggerMillis")
-                } else {
-                    null
-                },
-                wirdSurahNumber = if (obj.has("wirdSurahNumber") && !obj.isNull("wirdSurahNumber")) {
-                    obj.optInt("wirdSurahNumber")
-                } else {
-                    null
-                },
-                startAyah = if (obj.has("startAyah") && !obj.isNull("startAyah")) obj.optInt("startAyah") else null,
-                dailyAyahCount = if (obj.has("dailyAyahCount") && !obj.isNull("dailyAyahCount")) {
-                    obj.optInt("dailyAyahCount")
-                } else {
-                    null
+                val slotsArray = obj.optJSONArray("dailyTimes")
+                val parsedSlots = buildList {
+                    if (slotsArray != null) {
+                        for (i in 0 until slotsArray.length()) {
+                            val slotObj = slotsArray.optJSONObject(i) ?: continue
+                            val sHour = slotObj.optInt("hour", 5).coerceIn(0, 23)
+                            val sMinute = slotObj.optInt("minute", 0).coerceIn(0, 59)
+                            val sEnabled = slotObj.optBoolean("isEnabled", true)
+                            val sLabel = if (slotObj.has("label") && !slotObj.isNull("label")) {
+                                slotObj.optString("label").trim().takeIf { it.isNotEmpty() }
+                            } else {
+                                null
+                            }
+                            add(DailyAlarmTime(hour = sHour, minute = sMinute, isEnabled = sEnabled, label = sLabel))
+                        }
+                    }
                 }
-            )
+                buildSanitizedAlarmItem(
+                    id = id,
+                    hour = obj.optInt("hour", 5),
+                    minute = obj.optInt("minute", 0),
+                    repeatDays = repeatDays,
+                    isEnabled = obj.optBoolean("isEnabled", true),
+                    isVibrate = obj.optBoolean("isVibrationEnabled", true),
+                    label = obj.optString("label", "ورد القرآن الكريم"),
+                    targetPage = page,
+                    startPage = obj.optInt("startPage", page),
+                    pageCount = obj.optInt("pageCount", 5),
+                    volume = obj.optInt("volumeLevel", 100),
+                    soundUri = if (obj.has("soundUri") && !obj.isNull("soundUri")) obj.optString("soundUri") else null,
+                    soundTitle = if (obj.has("soundTitle") && !obj.isNull("soundTitle")) obj.optString("soundTitle") else null,
+                    isSequential = obj.optBoolean("isSequential", true),
+                    explicitTime = if (obj.has("explicitTriggerMillis") && !obj.isNull("explicitTriggerMillis")) {
+                        obj.optLong("explicitTriggerMillis")
+                    } else {
+                        null
+                    },
+                    snoozeTime = if (obj.has("snoozeTriggerMillis") && !obj.isNull("snoozeTriggerMillis")) {
+                        obj.optLong("snoozeTriggerMillis")
+                    } else {
+                        null
+                    },
+                    wirdSurahNumber = if (obj.has("wirdSurahNumber") && !obj.isNull("wirdSurahNumber")) {
+                        obj.optInt("wirdSurahNumber")
+                    } else {
+                        null
+                    },
+                    startAyah = if (obj.has("startAyah") && !obj.isNull("startAyah")) obj.optInt("startAyah") else null,
+                    dailyAyahCount = if (obj.has("dailyAyahCount") && !obj.isNull("dailyAyahCount")) {
+                        obj.optInt("dailyAyahCount")
+                    } else {
+                        null
+                    },
+                    dailyTimes = parsedSlots
+                )
         } catch (_: Exception) {
             null
         }
@@ -225,16 +257,19 @@ class AlarmRepositoryImpl(
         snoozeTime: Long?,
         wirdSurahNumber: Int?,
         startAyah: Int?,
-        dailyAyahCount: Int?
+        dailyAyahCount: Int?,
+        dailyTimes: List<DailyAlarmTime> = emptyList()
     ): AlarmItem {
         val safeSurah = wirdSurahNumber?.coerceIn(1, QuranStructure.TOTAL_SURAHS)
         val maxAyahs = safeSurah?.let { QuranStructure.getSurahByNumber(it).ayahCount }
         val safeTargetPage = targetPage.coerceIn(1, 604)
         val safeStartPage = startPage.coerceIn(1, 604)
+        val normalizedSlots = AlarmItem.normalizeDailyTimes(dailyTimes)
+        val primarySlot = normalizedSlots.firstOrNull { it.isEnabled } ?: normalizedSlots.firstOrNull()
         return AlarmItem(
             id = id.coerceAtLeast(0),
-            hour = hour.coerceIn(0, 23),
-            minute = minute.coerceIn(0, 59),
+            hour = (primarySlot?.hour ?: hour).coerceIn(0, 23),
+            minute = (primarySlot?.minute ?: minute).coerceIn(0, 59),
             repeatDays = repeatDays.filter { it in Calendar.SUNDAY..Calendar.SATURDAY }.toSet(),
             isEnabled = isEnabled,
             isVibrationEnabled = isVibrate,
@@ -250,7 +285,8 @@ class AlarmRepositoryImpl(
             soundTitle = soundTitle,
             wirdSurahNumber = safeSurah,
             startAyah = if (maxAyahs != null) startAyah?.coerceIn(1, maxAyahs) else null,
-            dailyAyahCount = if (maxAyahs != null) dailyAyahCount?.coerceIn(1, maxAyahs) else null
+            dailyAyahCount = if (maxAyahs != null) dailyAyahCount?.coerceIn(1, maxAyahs) else null,
+            dailyTimes = normalizedSlots
         )
     }
 

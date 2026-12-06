@@ -128,7 +128,7 @@ public struct AlarmAlertView: View {
                     Button {
                         viewModel.startReadingWird()
                     } label: {
-                        Text("📖 بدء قراءة الورد")
+                        Text("بدء قراءة الورد")
                             .font(QuranTypography.cairo(18, weight: .bold))
                             .foregroundColor(QuranColors.ctaText)
                             .frame(maxWidth: .infinity)
@@ -319,7 +319,7 @@ public struct AlarmAlertView: View {
                 Button {
                     viewModel.emergencyExitOnError(onExit: onDismissFinished)
                 } label: {
-                    Text("تأجيل 5 دقائق والخروج الآمن")
+                    Text("تأجيل 5 دقائق")
                         .font(QuranTypography.cairo(14, weight: .medium))
                         .foregroundColor(QuranColors.readerAmber)
                         .frame(maxWidth: .infinity)
@@ -351,7 +351,7 @@ public struct AlarmAlertView: View {
                 Button {
                     viewModel.emergencyExitOnError(onExit: onDismissFinished)
                 } label: {
-                    Text("تأجيل 5 دقائق والخروج الآمن")
+                    Text("تأجيل 5 دقائق")
                         .font(QuranTypography.cairo(14, weight: .bold))
                         .foregroundColor(QuranColors.readerAmber)
                         .frame(maxWidth: .infinity)
@@ -370,7 +370,7 @@ public struct AlarmAlertView: View {
                     HStack(spacing: 8) {
                         Image(systemName: "checkmark")
                             .font(.system(size: 16, weight: .bold))
-                        Text("إتمام الورد المبارك والخروج")
+                        Text("أتممت الورد")
                             .font(QuranTypography.cairo(15, weight: .bold))
                     }
                     .foregroundColor(QuranColors.ctaText)

@@ -86,46 +86,23 @@ class AlarmUiFormattersTest {
 
     @Test
     fun formatNextAlarmCountdown_cleanMinuteDifference_matchesUserExpectation() {
-        // e.g. Phone clock is 02:33:45
-        val phoneTime = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, 2)
-            set(Calendar.MINUTE, 33)
-            set(Calendar.SECOND, 45)
+        // Use a fixed non-DST summer date (2026-06-15) so DST spring-forward at 02:xx never flakes the test
+        fun fixedCal(hour: Int, minute: Int, second: Int): Long = Calendar.getInstance().apply {
+            set(2026, Calendar.JUNE, 15, hour, minute, second)
             set(Calendar.MILLISECOND, 0)
         }.timeInMillis
+
+        // e.g. Phone clock is 02:33:45
+        val phoneTime = fixedCal(2, 33, 45)
 
         // Target set to 02:34:00 (1 clean minute ahead) -> "المنبه خلال دقيقة واحدة"
-        val targetNextMinute = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, 2)
-            set(Calendar.MINUTE, 34)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-        assertEquals("المنبه خلال دقيقة واحدة", AlarmUiFormatters.formatNextAlarmCountdown(targetNextMinute, phoneTime))
+        assertEquals("المنبه خلال دقيقة واحدة", AlarmUiFormatters.formatNextAlarmCountdown(fixedCal(2, 34, 0), phoneTime))
 
         // Target set to 02:35:00 (2 clean minutes ahead) -> "المنبه خلال دقيقتين"
-        val targetTwoMinutes = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, 2)
-            set(Calendar.MINUTE, 35)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-        assertEquals("المنبه خلال دقيقتين", AlarmUiFormatters.formatNextAlarmCountdown(targetTwoMinutes, phoneTime))
+        assertEquals("المنبه خلال دقيقتين", AlarmUiFormatters.formatNextAlarmCountdown(fixedCal(2, 35, 0), phoneTime))
 
         // Within same minute (e.g. 02:33:10 to 02:33:50) -> "المنبه خلال أقل من دقيقة"
-        val earlierInSameMinute = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, 2)
-            set(Calendar.MINUTE, 33)
-            set(Calendar.SECOND, 10)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-        val laterInSameMinute = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, 2)
-            set(Calendar.MINUTE, 33)
-            set(Calendar.SECOND, 50)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-        assertEquals("المنبه خلال أقل من دقيقة", AlarmUiFormatters.formatNextAlarmCountdown(laterInSameMinute, earlierInSameMinute))
+        assertEquals("المنبه خلال أقل من دقيقة", AlarmUiFormatters.formatNextAlarmCountdown(fixedCal(2, 33, 50), fixedCal(2, 33, 10)))
     }
 
     @Test

@@ -59,16 +59,16 @@ class QuranAlarmInstrumentedTest {
 
         // Open full-screen alarm configuration
         composeRule.onNodeWithContentDescription("إضافة منبه").performClick()
-        composeRule.onNodeWithText("ضبط منبه الورد القرآني").assertIsDisplayed()
+        composeRule.onNodeWithText("منبه جديد").assertIsDisplayed()
 
         // Verify progressive disclosure rows exist
-        composeRule.onNodeWithText("🔔 النغمة والصوت").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("🔁 التكرار").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("🏷️ تسمية المنبه").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("النغمة والصوت").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("التكرار").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("تسمية المنبه").performScrollTo().assertIsDisplayed()
 
         // Tap Save -> triggers Wird Confirmation AlertDialog
         composeRule.onNodeWithText("حفظ المنبه").performClick()
-        composeRule.onNodeWithText("تأكيد حجم الورد قبل الحفظ").assertIsDisplayed()
+        composeRule.onNodeWithText("تأكيد حجم الورد").assertIsDisplayed()
         composeRule.onNodeWithText("موافق وحفظ").performClick()
 
         // Verify exactly 1 card appears (no visual duplication)
@@ -80,7 +80,7 @@ class QuranAlarmInstrumentedTest {
 
         // Open edit screen and delete from inside edit screen
         composeRule.onNodeWithText("سورة الفاتحة • صفحة 1", substring = true).performClick()
-        composeRule.onNodeWithText("تعديل منبه الورد القرآني").assertIsDisplayed()
+        composeRule.onNodeWithText("تعديل المنبه").assertIsDisplayed()
         composeRule.onNodeWithText("حذف المنبه").performScrollTo().performClick()
         composeRule.onNodeWithText("تأكيد حذف المنبه").assertIsDisplayed()
         composeRule.onNodeWithText("حذف").performClick()

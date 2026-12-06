@@ -68,7 +68,7 @@ public final class AlarmViewModel: ObservableObject {
         let refreshed = repository.getAllAlarms()
         uiState.isAddEditDialogOpen = false
         uiState.editingAlarm = nil
-        setUserMessage(isEdit ? "تم تحديث المنبه بنجاح!" : "تم حفظ المنبه بنجاح!")
+        setUserMessage(isEdit ? "تم تحديث المنبه" : "تم حفظ المنبه")
         updateAlarmsState(refreshed)
     }
 
@@ -142,7 +142,10 @@ public final class AlarmViewModel: ObservableObject {
         let enabledSequentialPageAlarms = uniqueAlarms.filter { $0.isEnabled && $0.isSequential && !$0.isAyahMode }
         let forecast: KhatmaForecast?
         if let first = enabledSequentialPageAlarms.first {
-            let totalDailyPages = max(enabledSequentialPageAlarms.map(\.pageCount).reduce(0, +), 1)
+            let totalDailyPages = max(
+                enabledSequentialPageAlarms.map { $0.pageCount * $0.activeDailySessionsCount }.reduce(0, +),
+                1
+            )
             forecast = QuranStructure.calculateKhatmaForecast(
                 startPage: first.startPage,
                 dailyPages: totalDailyPages
@@ -157,7 +160,7 @@ public final class AlarmViewModel: ObservableObject {
             let totalDailyAyahs = max(
                 enabledSequentialAyahAlarms
                     .filter { $0.wirdSurahNumber == surahNum }
-                    .map { $0.dailyAyahCount ?? 1 }
+                    .map { ($0.dailyAyahCount ?? 1) * $0.activeDailySessionsCount }
                     .reduce(0, +),
                 1
             )

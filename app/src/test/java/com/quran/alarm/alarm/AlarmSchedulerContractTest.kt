@@ -95,14 +95,48 @@ class AlarmSchedulerContractTest {
             startPage = 77,
             pageCount = 10,
             volumeLevel = 85,
-            isVibrationEnabled = true
+            isVibrationEnabled = true,
+            soundUri = "preset://adhan_fajr",
+            wirdSurahNumber = 2,
+            startAyah = 10,
+            dailyAyahCount = 5
         )
 
         val pendingIntent = scheduler.createOperationIntent(alarm)
         assertNotNull("Operation PendingIntent must not be null", pendingIntent)
 
+        val savedIntent = Shadows.shadowOf(pendingIntent).savedIntent
+        assertNotNull("Saved broadcast Intent must not be null", savedIntent)
+        assertEquals(com.quran.alarm.alarm.receiver.AlarmReceiver.ACTION_TRIGGER_ALARM, savedIntent.action)
+        assertEquals(14, savedIntent.getIntExtra(com.quran.alarm.alarm.receiver.AlarmReceiver.EXTRA_ALARM_ID, -1))
+        assertEquals("صلاة الفجر والورد القرآني", savedIntent.getStringExtra(com.quran.alarm.alarm.receiver.AlarmReceiver.EXTRA_ALARM_LABEL))
+        assertEquals(77, savedIntent.getIntExtra(com.quran.alarm.alarm.receiver.AlarmReceiver.EXTRA_START_PAGE, -1))
+        assertEquals(10, savedIntent.getIntExtra(com.quran.alarm.alarm.receiver.AlarmReceiver.EXTRA_PAGE_COUNT, -1))
+        assertEquals(85, savedIntent.getIntExtra(com.quran.alarm.alarm.receiver.AlarmReceiver.EXTRA_VOLUME_LEVEL, -1))
+        assertEquals(true, savedIntent.getBooleanExtra(com.quran.alarm.alarm.receiver.AlarmReceiver.EXTRA_IS_VIBRATE, false))
+        assertEquals("preset://adhan_fajr", savedIntent.getStringExtra(com.quran.alarm.alarm.receiver.AlarmReceiver.EXTRA_SOUND_URI))
+        assertEquals(false, savedIntent.getBooleanExtra(com.quran.alarm.alarm.receiver.AlarmReceiver.EXTRA_IS_SNOOZE_TRIGGER, true))
+        assertEquals(2, savedIntent.getIntExtra(com.quran.alarm.alarm.service.AlarmAlertIntentFactory.EXTRA_WIRD_SURAH_NUMBER, -1))
+        assertEquals(10, savedIntent.getIntExtra(com.quran.alarm.alarm.service.AlarmAlertIntentFactory.EXTRA_START_AYAH, -1))
+        assertEquals(5, savedIntent.getIntExtra(com.quran.alarm.alarm.service.AlarmAlertIntentFactory.EXTRA_DAILY_AYAH_COUNT, -1))
+
         val showIntent = scheduler.createShowIntent(alarm)
         assertNotNull("Show PendingIntent for AlarmClockInfo must not be null", showIntent)
+        val savedShowIntent = Shadows.shadowOf(showIntent).savedIntent
+        assertEquals(14, savedShowIntent.getIntExtra(com.quran.alarm.alarm.receiver.AlarmReceiver.EXTRA_ALARM_ID, -1))
+    }
+
+    @Test
+    fun schedule_withClearedSnooze_cancelsPreviousSnoozePendingIntent() {
+        val alarm = AlarmItem(id = 17, hour = 5, minute = 0, isEnabled = true)
+        val snoozeTime = System.currentTimeMillis() + 300_000L
+        scheduler.scheduleSnooze(alarm, snoozeTime)
+        assertEquals(1, shadowAlarmManager.scheduledAlarms.size)
+
+        // Rescheduling primary alarm with snoozeTriggerMillis = null must cancel the old snooze alarm
+        scheduler.schedule(alarm.copy(snoozeTriggerMillis = null))
+        assertEquals(1, shadowAlarmManager.scheduledAlarms.size)
+        assertEquals(alarm.getNextTriggerMillis(), shadowAlarmManager.nextScheduledAlarm?.triggerAtTime)
     }
 
     @Test

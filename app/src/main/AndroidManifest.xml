@@ -85,7 +85,7 @@
         <receiver
             android:name=".alarm.receiver.TimeAndPackageChangeReceiver"
             android:directBootAware="true"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.TIME_SET" />

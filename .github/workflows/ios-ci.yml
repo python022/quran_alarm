@@ -44,7 +44,7 @@ jobs:
               info = plistlib.load(f)
           ats = info.get("NSAppTransportSecurity", {})
           assert ats.get("NSAllowsArbitraryLoads") is False, "NSAllowsArbitraryLoads must be false"
-          assert "audio" not in info.get("UIBackgroundModes", []), "UIBackgroundModes must not declare audio"
+          assert "audio" in info.get("UIBackgroundModes", []), "UIBackgroundModes must declare audio for continuous alarm playback"
           fonts = info.get("UIAppFonts", [])
           for required in ["cairo_regular.ttf", "cairo_medium.ttf", "cairo_semibold.ttf", "cairo_bold.ttf"]:
               assert required in fonts, f"Missing {required} in UIAppFonts"

@@ -99,6 +99,15 @@ class AlarmAlertActivityTest {
 
         assertFalse("Recreated AlarmAlertActivity must stay open", activity.isFinishing)
         assertTrue(
+            "Session lock must be re-armed on recreation for persisted reading session",
+            com.quran.alarm.alarm.service.AlarmForegroundService.isSessionLockActive()
+        )
+        val preservedProgress = store.loadProgress(55)
+        assertNotNull("Reading progress must remain persisted across recreation", preservedProgress)
+        org.junit.Assert.assertEquals(AlarmAlertStage.MUSHAF_READING.name, preservedProgress?.stageName)
+        org.junit.Assert.assertEquals(295, preservedProgress?.currentPage)
+        org.junit.Assert.assertEquals(setOf(293, 294), preservedProgress?.completedPages)
+        assertTrue(
             "Volume down key must remain blocked after recreation",
             activity.onKeyDown(KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_DOWN))
         )
@@ -107,6 +116,7 @@ class AlarmAlertActivityTest {
             activity.onKeyDown(KeyEvent.KEYCODE_BACK, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK))
         )
 
+        com.quran.alarm.alarm.service.AlarmForegroundService.resetGlobalStateForTesting()
         store.clearSession()
     }
 

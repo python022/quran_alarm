@@ -26,8 +26,13 @@ import androidx.compose.ui.unit.LayoutDirection
 import com.quran.alarm.alarm.data.device.OemDeviceHelper
 import com.quran.alarm.alarm.data.repository.AlarmRepositoryImpl
 import com.quran.alarm.alarm.data.scheduler.AlarmSchedulerImpl
+import com.quran.alarm.alarm.data.storage.AlarmSessionStore
+import com.quran.alarm.alarm.service.AlarmAlertIntentFactory
+import com.quran.alarm.alarm.service.AlarmForegroundService
+import com.quran.alarm.alarm.service.toAlertPayload
 import com.quran.alarm.alarm.ui.viewmodel.AlarmViewModel
 import com.quran.alarm.alarm.ui.viewmodel.AlarmViewModelFactory
+import com.quran.alarm.ui.AlarmAlertActivity
 import com.quran.alarm.ui.components.AddEditAlarmScreen
 import com.quran.alarm.ui.components.AlarmListScreen
 import com.quran.alarm.ui.theme.QuranAlarmTheme
@@ -137,6 +142,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (redirectToActiveAlarmSessionIfNeeded()) {
+            return
+        }
         if (hasResumedOnce) {
             viewModel.loadAlarms()
         } else {
@@ -155,7 +163,7 @@ class MainActivity : ComponentActivity() {
                             pendingGuidedStep = GuidedPermissionStep.OVERLAY
                             OemDeviceHelper.openOverlaySettings(this)
                         } else {
-                            Toast.makeText(this, "اكتمل إعداد أذونات المنبه الأساسية ✓", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(this, "تم تفعيل أذونات المنبه", Toast.LENGTH_SHORT).show()
                         }
                     }
                 }
@@ -165,12 +173,40 @@ class MainActivity : ComponentActivity() {
                             pendingGuidedStep = GuidedPermissionStep.FULL_SCREEN_INTENT
                             OemDeviceHelper.openFullScreenIntentSettings(this)
                         } else {
-                            Toast.makeText(this, "اكتمل إعداد أذونات المنبه الأساسية ✓", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(this, "تم تفعيل أذونات المنبه", Toast.LENGTH_SHORT).show()
                         }
                     }
                 }
             }
         }
+    }
+
+    private fun redirectToActiveAlarmSessionIfNeeded(): Boolean {
+        if (AlarmAlertActivity.isDismissedOrSnoozedGlobally || OemDeviceHelper.isPhoneCallActive(this)) {
+            return false
+        }
+        val activeSession = runCatching {
+            AlarmSessionStore.fromContext(applicationContext).loadSession()
+        }.getOrNull() ?: return false
+        if (!activeSession.active || activeSession.alarmId < 0) return false
+
+        val payload = activeSession.toAlertPayload()
+        val alertIntent = AlarmAlertIntentFactory.buildAlertIntent(
+            context = this,
+            alarmId = payload.alarmId,
+            label = payload.label,
+            targetPage = payload.startPage,
+            startPage = payload.startPage,
+            pageCount = payload.pageCount,
+            isSnoozeEnabled = true,
+            isFreshTrigger = false,
+            reorderToFront = true,
+            wirdSurahNumber = payload.wirdSurahNumber,
+            startAyah = payload.startAyah,
+            dailyAyahCount = payload.dailyAyahCount
+        )
+        runCatching { startActivity(alertIntent) }
+        return true
     }
 
     fun startGuidedCorePermissionFlow() {

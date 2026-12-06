@@ -2,6 +2,7 @@ package com.quran.alarm.alarm.data.repository
 
 import android.content.Context
 import com.quran.alarm.alarm.domain.model.AlarmItem
+import com.quran.alarm.alarm.domain.model.DailyAlarmTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -173,6 +174,34 @@ class AlarmRepositoryTest {
         for (idx in 1..8) {
             assertTrue("Concurrent save must not lose alarm ${600 + idx}", (600 + idx) in allIds)
         }
+    }
+
+    @Test
+    fun saveAlarm_persistsAndRestoresMultiTimeDailyGroup() {
+        val group = AlarmItem(
+            id = 707,
+            hour = 5,
+            minute = 0,
+            repeatDays = setOf(java.util.Calendar.SUNDAY, java.util.Calendar.MONDAY),
+            label = "ورد الصلوات",
+            startPage = 12,
+            pageCount = 4,
+            dailyTimes = listOf(
+                DailyAlarmTime(5, 0, true, "الفجر"),
+                DailyAlarmTime(12, 15, true, "الظهر"),
+                DailyAlarmTime(15, 30, false, "العصر")
+            )
+        )
+        repository.saveAlarm(group)
+
+        val restored = repository.getAlarmById(707)
+        assertNotNull(restored)
+        assertEquals(3, restored!!.dailyTimes.size)
+        assertEquals("الفجر", restored.dailyTimes[0].label)
+        assertEquals(12, restored.dailyTimes[1].hour)
+        assertEquals(15, restored.dailyTimes[1].minute)
+        assertEquals(false, restored.dailyTimes[2].isEnabled)
+        assertEquals(2, restored.activeDailySessionsCount)
     }
 }
 

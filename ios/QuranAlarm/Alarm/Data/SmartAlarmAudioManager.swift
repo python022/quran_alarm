@@ -14,18 +14,30 @@ public enum AudioPlaybackState: Equatable {
 public final class SmartAlarmAudioManager: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published public private(set) var playbackState: AudioPlaybackState = .idle
 
+    private static let sessionCountLock = NSLock()
+    private static var activeSessionOwners = 0
+
     private var audioPlayer: AVAudioPlayer?
     private var vibrationTimer: Timer?
     private var previewTimerWorkItem: DispatchWorkItem?
     private var previewCompletion: (() -> Void)?
     private var playbackGeneration: UInt64 = 0
     private var targetVolumePercent: Int = 100
+    private var isAlarmMode: Bool = false
+    private var isVibrationRequested: Bool = false
+    private var ownsAudioSession: Bool = false
+    private var interruptedWhileAlarmActive: Bool = false
+    private var audioSessionObservers: [NSObjectProtocol] = []
 
     public override init() {
         super.init()
+        registerAudioSessionObservers()
     }
 
     deinit {
+        for observer in audioSessionObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
         stopAlarm()
     }
 
@@ -37,6 +49,9 @@ public final class SmartAlarmAudioManager: NSObject, ObservableObject, AVAudioPl
         stopAlarm()
         playbackGeneration &+= 1
         targetVolumePercent = min(max(volumeLevel, 1), 100)
+        isAlarmMode = true
+        isVibrationRequested = isVibrationEnabled
+        interruptedWhileAlarmActive = false
 
         configurePlaybackAudioSession()
 
@@ -79,6 +94,9 @@ public final class SmartAlarmAudioManager: NSObject, ObservableObject, AVAudioPl
         playbackGeneration &+= 1
         let generation = playbackGeneration
         targetVolumePercent = min(max(volumeLevel, 1), 100)
+        isAlarmMode = false
+        isVibrationRequested = false
+        interruptedWhileAlarmActive = false
 
         configurePlaybackAudioSession()
 
@@ -132,6 +150,9 @@ public final class SmartAlarmAudioManager: NSObject, ObservableObject, AVAudioPl
         previewTimerWorkItem?.cancel()
         previewTimerWorkItem = nil
         previewCompletion = nil
+        isAlarmMode = false
+        isVibrationRequested = false
+        interruptedWhileAlarmActive = false
 
         vibrationTimer?.invalidate()
         vibrationTimer = nil
@@ -142,7 +163,7 @@ public final class SmartAlarmAudioManager: NSObject, ObservableObject, AVAudioPl
         }
         audioPlayer = nil
 
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        releasePlaybackAudioSessionIfOwned()
         playbackState = .stopped
     }
 
@@ -153,10 +174,91 @@ public final class SmartAlarmAudioManager: NSObject, ObservableObject, AVAudioPl
         completion?()
     }
 
+    private func registerAudioSessionObservers() {
+        let interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] notification in
+            self?.handleAudioInterruption(notification)
+        }
+        let routeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] notification in
+            self?.handleAudioRouteChange(notification)
+        }
+        audioSessionObservers = [interruptionObserver, routeObserver]
+    }
+
+    private func handleAudioInterruption(_ notification: Notification) {
+        guard let userInfo = notification.userInfo,
+              let typeValue = userInfo[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: typeValue) else {
+            return
+        }
+        switch type {
+        case .began:
+            if isAlarmMode && playbackState == .blaring {
+                interruptedWhileAlarmActive = true
+                audioPlayer?.pause()
+                vibrationTimer?.invalidate()
+                vibrationTimer = nil
+            }
+        case .ended:
+            if interruptedWhileAlarmActive && isAlarmMode && playbackState == .blaring {
+                interruptedWhileAlarmActive = false
+                let session = AVAudioSession.sharedInstance()
+                try? session.setCategory(.playback, mode: .default, options: [.duckOthers])
+                try? session.setActive(true)
+                audioPlayer?.play()
+                if isVibrationRequested {
+                    startVibrationLoop()
+                }
+            }
+        @unknown default:
+            break
+        }
+    }
+
+    private func handleAudioRouteChange(_ notification: Notification) {
+        guard isAlarmMode && playbackState == .blaring,
+              let userInfo = notification.userInfo,
+              let reasonValue = userInfo[AVAudioSessionRouteChangeReasonKey] as? UInt,
+              let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue) else {
+            return
+        }
+        if reason == .oldDeviceUnavailable {
+            let session = AVAudioSession.sharedInstance()
+            try? session.setCategory(.playback, mode: .default, options: [.duckOthers])
+            try? session.setActive(true)
+            audioPlayer?.play()
+        }
+    }
+
     private func configurePlaybackAudioSession() {
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .default, options: [.duckOthers])
         try? session.setActive(true)
+        if !ownsAudioSession {
+            ownsAudioSession = true
+            Self.sessionCountLock.lock()
+            Self.activeSessionOwners += 1
+            Self.sessionCountLock.unlock()
+        }
+    }
+
+    private func releasePlaybackAudioSessionIfOwned() {
+        guard ownsAudioSession else { return }
+        ownsAudioSession = false
+        Self.sessionCountLock.lock()
+        Self.activeSessionOwners = max(0, Self.activeSessionOwners - 1)
+        let shouldDeactivate = Self.activeSessionOwners == 0
+        Self.sessionCountLock.unlock()
+        if shouldDeactivate {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     private func playFallbackSystemTone() {

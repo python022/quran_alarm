@@ -331,7 +331,7 @@ object QuranStructure {
         val percentage = ((safeStart - 1).toFloat() / (TOTAL_PAGES - 1).toFloat()) * 100f
 
         val summary = if (remaining <= safeDaily) {
-            "اليوم موعد الختمة المباركة بإذن الله!"
+            "اليوم تختم القرآن بإذن الله"
         } else {
             val daysLabel = AlarmUiFormatters.formatDaysCount(days, genitive = true)
             val remainingLabel = AlarmUiFormatters.formatPagesCount(remaining)
@@ -361,7 +361,7 @@ object QuranStructure {
         val denominator = maxOf(surah.ayahCount - 1, 1)
         val percentage = ((safeStart - 1).toFloat() / denominator.toFloat()) * 100f
         val summary = if (remaining <= safeDaily) {
-            "اليوم إتمام سورة ${surah.nameArabic} بإذن الله!"
+            "اليوم تُتمّ سورة ${surah.nameArabic} بإذن الله"
         } else {
             val daysLabel = AlarmUiFormatters.formatDaysCount(days, genitive = true)
             val remainingLabel = AlarmUiFormatters.formatAyahsCount(remaining)

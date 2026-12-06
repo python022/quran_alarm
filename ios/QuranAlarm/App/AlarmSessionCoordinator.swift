@@ -42,6 +42,9 @@ public struct PreviewAlarmConfiguration: Equatable {
 @MainActor
 public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
     public static let previewAlarmId = -999
+    /// Grace window before a one-shot alarm is marked expired so opening the app at T+1ms
+    /// never disables the alarm before foreground check or notification delivery fires.
+    public static let oneShotExpiryGraceMillis: Int64 = 15_000
 
     @Published public var activeAlertViewModel: AlarmAlertViewModel?
     @Published public var isPresentingAlert: Bool = false
@@ -58,6 +61,14 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
     private var notificationObservers: [NSObjectProtocol] = []
     private var triggeredAlarmKeys: Set<String> = []
 
+    private static func defaultUITestMode() -> Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.arguments.contains("-UITestMode")
+        #else
+        return false
+        #endif
+    }
+
     public init(
         repository: AlarmRepository,
         scheduler: AlarmScheduler,
@@ -65,7 +76,7 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
         pageManager: QuranPageManager? = QuranPageManager(),
         lineBoundsRepository: LineBoundsRepository = AyahInfoLineBoundsRepositoryImpl(),
         audioManager: SmartAlarmAudioManager = SmartAlarmAudioManager(),
-        isUITestMode: Bool = ProcessInfo.processInfo.arguments.contains("-UITestMode"),
+        isUITestMode: Bool? = nil,
         registerSystemHooks: Bool = true
     ) {
         self.repository = repository
@@ -74,10 +85,10 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
         self.pageManager = pageManager
         self.lineBoundsRepository = lineBoundsRepository
         self.audioManager = audioManager
-        self.isUITestMode = isUITestMode
+        self.isUITestMode = isUITestMode ?? Self.defaultUITestMode()
         super.init()
 
-        if !isUITestMode && registerSystemHooks {
+        if !self.isUITestMode && registerSystemHooks {
             UNUserNotificationCenter.current().delegate = self
             startForegroundTriggerMonitor()
             registerTimeAndZoneObservers()
@@ -230,23 +241,31 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
     }
 
     public func handleAppDidBecomeActive() {
+        checkForegroundDueAlarms()
         rescheduleAllActiveAlarmsOnTimeChange()
     }
 
     public func markAlarmSavedInCurrentMinute(_ alarm: AlarmItem, nowDate: Date = Date()) {
         let cal = AlarmItem.gregorianCalendar()
         let comps = cal.dateComponents([.hour, .minute], from: nowDate)
-        if comps.hour == alarm.hour && comps.minute == alarm.minute {
+        let matchesAnySlot = alarm.enabledDailyTimes.contains {
+            $0.hour == comps.hour && $0.minute == comps.minute
+        }
+        if matchesAnySlot {
             let minuteBucket = Int64(nowDate.timeIntervalSince1970) / 60
             insertTriggeredAlarmKey("alarm_\(alarm.id)_\(minuteBucket)")
         }
     }
 
-    public func rescheduleAllActiveAlarmsOnTimeChange(nowMillis: Int64 = AlarmItem.currentMillis()) {
+    public func rescheduleAllActiveAlarmsOnTimeChange(
+        nowMillis: Int64 = AlarmItem.currentMillis(),
+        forceRecalculateRepeating: Bool = false
+    ) {
         guard !isUITestMode else { return }
         let activeAlarms = repository.getActiveAlarms()
         var alarmsToPersist: [AlarmItem] = []
         var alarmsToSchedule: [AlarmItem] = []
+        let expiryCutoffMillis = nowMillis - Self.oneShotExpiryGraceMillis
 
         for alarm in activeAlarms {
             let pendingSnooze = alarm.snoozeTriggerMillis.flatMap { $0 > nowMillis ? $0 : nil }
@@ -254,15 +273,23 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
             let normalized = hadExpiredSnooze ? alarm.copyWith(snoozeTriggerMillis: .some(nil)) : alarm
 
             if normalized.repeatDays.isEmpty {
-                let isExpired = (normalized.isOneShotExpired(nowMillis: nowMillis)
-                    || (hadExpiredSnooze && normalized.explicitTriggerMillis == nil))
+                let nextSameDay = normalized.getNextSameDayOneShotTriggerMillis(afterMillis: nowMillis)
+                let isExpired = (normalized.isOneShotExpired(nowMillis: expiryCutoffMillis)
+                    || (hadExpiredSnooze && normalized.explicitTriggerMillis == nil && nextSameDay == nil))
                     && pendingSnooze == nil
                 if isExpired {
                     alarmsToPersist.append(normalized.copyWith(isEnabled: false, snoozeTriggerMillis: .some(nil)))
-                } else if normalized.explicitTriggerMillis == nil && pendingSnooze == nil {
-                    let withExplicit = normalized.copyWith(
-                        explicitTriggerMillis: .some(normalized.getNextTriggerMillis(fromMillis: nowMillis))
-                    )
+                } else if let nextSameDay,
+                          (normalized.explicitTriggerMillis == nil || (normalized.explicitTriggerMillis ?? 0) <= expiryCutoffMillis),
+                          pendingSnooze == nil {
+                    let withNextSameDay = normalized.copyWith(explicitTriggerMillis: .some(nextSameDay))
+                    alarmsToPersist.append(withNextSameDay)
+                    alarmsToSchedule.append(withNextSameDay)
+                } else if (forceRecalculateRepeating || normalized.explicitTriggerMillis == nil) && pendingSnooze == nil {
+                    let recalculated = normalized
+                        .copyWith(explicitTriggerMillis: .some(nil))
+                        .getNextTriggerMillis(fromMillis: nowMillis)
+                    let withExplicit = normalized.copyWith(explicitTriggerMillis: .some(recalculated))
                     alarmsToPersist.append(withExplicit)
                     alarmsToSchedule.append(withExplicit)
                 } else {
@@ -272,7 +299,8 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
                     alarmsToSchedule.append(normalized)
                 }
             } else {
-                let needsRecalc = normalized.explicitTriggerMillis == nil
+                let needsRecalc = forceRecalculateRepeating
+                    || normalized.explicitTriggerMillis == nil
                     || (normalized.explicitTriggerMillis ?? 0) <= nowMillis
                 let refreshed: AlarmItem
                 if needsRecalc {
@@ -332,7 +360,7 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.rescheduleAllActiveAlarmsOnTimeChange()
+                self?.rescheduleAllActiveAlarmsOnTimeChange(forceRecalculateRepeating: true)
             }
         }
         let tzObserver = NotificationCenter.default.addObserver(
@@ -341,7 +369,7 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.rescheduleAllActiveAlarmsOnTimeChange()
+                self?.rescheduleAllActiveAlarmsOnTimeChange(forceRecalculateRepeating: true)
             }
         }
         notificationObservers.append(contentsOf: [sigObserver, tzObserver])
@@ -383,26 +411,28 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
             guard curSecond <= 5 else { continue }
 
             if alarm.repeatDays.isEmpty {
+                let matchedSlot = alarm.enabledDailyTimes.first { $0.hour == curHour && $0.minute == curMinute }
                 if let explicit = alarm.explicitTriggerMillis {
                     guard nowMillis >= explicit, (nowMillis - explicit) <= 5_000 else { continue }
                 } else {
-                    guard alarm.hour == curHour && alarm.minute == curMinute else { continue }
+                    guard matchedSlot != nil else { continue }
                 }
                 let minuteBucket = Int64(nowDate.timeIntervalSince1970) / 60
                 let key = "alarm_\(alarm.id)_\(minuteBucket)"
                 if !triggeredAlarmKeys.contains(key) {
                     insertTriggeredAlarmKey(key)
-                    presentAlarmSession(alarm: alarm, initialStage: .ringing, playAudio: true)
+                    let sessionAlarm = alarm.copyWith(label: alarm.displayLabelMatchingTime(nowMillis))
+                    presentAlarmSession(alarm: sessionAlarm, initialStage: .ringing, playAudio: true)
                     return
                 }
             } else if alarm.repeatDays.contains(curWeekday),
-                      alarm.hour == curHour,
-                      alarm.minute == curMinute {
+                      let matchedSlot = alarm.enabledDailyTimes.first(where: { $0.hour == curHour && $0.minute == curMinute }) {
                 let minuteBucket = Int64(nowDate.timeIntervalSince1970) / 60
                 let key = "alarm_\(alarm.id)_\(minuteBucket)"
                 if !triggeredAlarmKeys.contains(key) {
                     insertTriggeredAlarmKey(key)
-                    presentAlarmSession(alarm: alarm, initialStage: .ringing, playAudio: true)
+                    let sessionAlarm = alarm.copyWith(label: alarm.displayLabel(for: matchedSlot))
+                    presentAlarmSession(alarm: sessionAlarm, initialStage: .ringing, playAudio: true)
                     return
                 }
             }
@@ -481,6 +511,12 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
         guard let alarm = resolveAlarm(from: userInfo) else { return }
 
         if actionIdentifier == IOSAlarmSchedulerImpl.actionSnoozeIdentifier {
+            if isPresentingAlert, activeAlertViewModel?.uiState.alarmId == alarm.id {
+                finishSession()
+            } else {
+                audioManager.stopAlarm()
+                sessionStore.clearSession()
+            }
             let snoozeTime = AlarmItem.currentMillis() + 5 * 60_000
             let snoozeItem = alarm.copyWith(isEnabled: true, snoozeTriggerMillis: .some(snoozeTime))
             repository.saveAlarm(snoozeItem)
@@ -496,6 +532,9 @@ public final class AlarmSessionCoordinator: NSObject, ObservableObject, UNUserNo
     private func resolveAlarm(from userInfo: [AnyHashable: Any]) -> AlarmItem? {
         guard let alarmId = userInfo["alarmId"] as? Int else { return nil }
         if let stored = repository.getAlarmById(alarmId) {
+            if let notifLabel = userInfo["alarmLabel"] as? String, !notifLabel.isEmpty {
+                return stored.copyWith(label: notifLabel)
+            }
             return stored
         }
         let label = userInfo["alarmLabel"] as? String ?? "ورد القرآن الكريم"

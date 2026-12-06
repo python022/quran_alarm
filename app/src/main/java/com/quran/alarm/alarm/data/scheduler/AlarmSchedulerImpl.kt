@@ -31,8 +31,12 @@ class AlarmSchedulerImpl(
             return
         }
 
+        if (item.snoozeTriggerMillis == null) {
+            cancelPendingIntent(item.id, SNOOZE_REQUEST_CODE_OFFSET)
+        }
+
         val triggerTime = item.getNextTriggerMillis()
-        val operationIntent = createOperationIntent(item)
+        val operationIntent = createOperationIntent(item, triggerTimeMillis = triggerTime)
         val showIntent = createShowIntent(item)
         scheduleExactOrFallback(triggerTime, showIntent, operationIntent)
     }
@@ -78,30 +82,40 @@ class AlarmSchedulerImpl(
     }
 
     override fun cancel(alarmId: Int) {
+        for (offset in listOf(PRIMARY_REQUEST_CODE_OFFSET, SNOOZE_REQUEST_CODE_OFFSET)) {
+            cancelPendingIntent(alarmId, offset)
+        }
+    }
+
+    private fun cancelPendingIntent(alarmId: Int, requestCodeOffset: Int) {
         val intent = Intent(context, AlarmReceiver::class.java).apply {
             action = AlarmReceiver.ACTION_TRIGGER_ALARM
         }
-        for (offset in listOf(PRIMARY_REQUEST_CODE_OFFSET, SNOOZE_REQUEST_CODE_OFFSET)) {
-            val operationIntent = PendingIntent.getBroadcast(
-                context,
-                alarmId + offset,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            alarmManager.cancel(operationIntent)
-            operationIntent.cancel()
-        }
+        val operationIntent = PendingIntent.getBroadcast(
+            context,
+            alarmId + requestCodeOffset,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        alarmManager.cancel(operationIntent)
+        operationIntent.cancel()
     }
 
     fun createOperationIntent(
         item: AlarmItem,
         requestCodeOffset: Int = PRIMARY_REQUEST_CODE_OFFSET,
-        isSnoozeTrigger: Boolean = false
+        isSnoozeTrigger: Boolean = false,
+        triggerTimeMillis: Long? = null
     ): PendingIntent {
+        val resolvedLabel = if (!isSnoozeTrigger && triggerTimeMillis != null) {
+            item.displayLabelMatchingTime(triggerTimeMillis)
+        } else {
+            item.displayLabelForTrigger()
+        }
         val intent = Intent(context, AlarmReceiver::class.java).apply {
             action = AlarmReceiver.ACTION_TRIGGER_ALARM
             putExtra(AlarmReceiver.EXTRA_ALARM_ID, item.id)
-            putExtra(AlarmReceiver.EXTRA_ALARM_LABEL, item.label)
+            putExtra(AlarmReceiver.EXTRA_ALARM_LABEL, resolvedLabel)
             putExtra(AlarmReceiver.EXTRA_TARGET_PAGE, item.targetPage)
             putExtra(AlarmReceiver.EXTRA_START_PAGE, item.startPage)
             putExtra(AlarmReceiver.EXTRA_PAGE_COUNT, item.pageCount)

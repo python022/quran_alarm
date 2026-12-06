@@ -60,6 +60,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.quran.alarm.alarm.domain.model.AlarmItem
 import com.quran.alarm.alarm.domain.model.AlarmSoundPresets
+import com.quran.alarm.alarm.domain.model.DailyAlarmTime
+import com.quran.alarm.alarm.domain.model.DailySchedulePreset
 import com.quran.alarm.alarm.domain.model.KhatmaForecast
 import com.quran.alarm.alarm.domain.model.QuranStructure
 import com.quran.alarm.alarm.domain.model.WirdSelectionMode
@@ -70,6 +72,187 @@ import com.quran.alarm.ui.theme.QuranColors
 import com.quran.alarm.ui.theme.QuranSelectablePill
 import com.quran.alarm.ui.theme.quranSwitchColors
 import java.util.Calendar
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun DailyTimeGroupSection(
+    dailySlots: List<DailyAlarmTime>,
+    selectedSlotIndex: Int,
+    selectedSlotLabel: String,
+    onSelectSlot: (Int) -> Unit,
+    onAddSlot: () -> Unit,
+    onRemoveSlot: (Int) -> Unit,
+    onToggleSlotEnabled: (Int) -> Unit,
+    onSlotLabelChanged: (String) -> Unit,
+    onApplyPreset: (DailySchedulePreset) -> Unit,
+    onGenerateEveryFourHours: () -> Unit,
+    onResetSingleTime: () -> Unit
+) {
+    val isMulti = dailySlots.size > 1
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = QuranColors.BgCard),
+        border = BorderStroke(1.dp, QuranColors.BorderSubtle)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "مواعيد اليوم (مجموعة المنبه)",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                    color = QuranColors.TextPrimary
+                )
+                Text(
+                    text = "أضف أكثر من وقت في اليوم الواحد ليكمل المنبه الورد بالتسلسل مع كل موعد.",
+                    fontSize = 12.sp,
+                    color = QuranColors.TextSecondary,
+                    lineHeight = 18.sp
+                )
+            }
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                QuranSelectablePill(
+                    text = "وقت واحد",
+                    selected = !isMulti,
+                    onClick = onResetSingleTime,
+                    fontSize = 12.sp
+                )
+                DailySchedulePreset.entries.forEach { preset ->
+                    val matchesPreset = dailySlots.size == preset.slots.size &&
+                        dailySlots.zip(preset.slots).all { (a, b) -> a.label == b.label && a.minutesOfDay == b.minutesOfDay }
+                    QuranSelectablePill(
+                        text = preset.titleArabic,
+                        selected = matchesPreset,
+                        onClick = { onApplyPreset(preset) },
+                        fontSize = 12.sp
+                    )
+                }
+                QuranSelectablePill(
+                    text = "كل 4 ساعات",
+                    selected = false,
+                    onClick = onGenerateEveryFourHours,
+                    fontSize = 12.sp
+                )
+                if (dailySlots.size < AlarmItem.MAX_DAILY_TIMES) {
+                    QuranSelectablePill(
+                        text = "+ إضافة وقت",
+                        selected = false,
+                        onClick = onAddSlot,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+
+            if (isMulti) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = QuranColors.BgElevated,
+                    border = BorderStroke(1.dp, QuranColors.BorderSubtle),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "اضغط على أي موعد لضبط ساعته من العجلة بالأعلى:",
+                            fontSize = 12.sp,
+                            color = QuranColors.TextSecondary
+                        )
+
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            dailySlots.forEachIndexed { idx, slot ->
+                                val isSelected = idx == selectedSlotIndex
+                                val chipLabel = buildString {
+                                    append(AlarmUiFormatters.formatDailySlotChip(slot))
+                                    if (!slot.isEnabled) append(" (متوقف)")
+                                }
+                                QuranSelectablePill(
+                                    text = chipLabel,
+                                    selected = isSelected,
+                                    onClick = { onSelectSlot(idx) },
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+
+                        val currentSlot = dailySlots.getOrNull(selectedSlotIndex)
+                        if (currentSlot != null) {
+                            OutlinedTextField(
+                                value = selectedSlotLabel,
+                                onValueChange = onSlotLabelChanged,
+                                label = {
+                                    Text(
+                                        text = "اسم الموعد (اختياري، مثل: الفجر)",
+                                        color = QuranColors.TextSecondary,
+                                        fontSize = 12.sp
+                                    )
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = QuranColors.TextPrimary,
+                                    unfocusedTextColor = QuranColors.TextPrimary,
+                                    focusedContainerColor = QuranColors.BgCard,
+                                    unfocusedContainerColor = QuranColors.BgCard,
+                                    focusedBorderColor = QuranColors.ActivePillBorder,
+                                    unfocusedBorderColor = QuranColors.BorderSubtle,
+                                    focusedLabelColor = QuranColors.ActivePillText,
+                                    unfocusedLabelColor = QuranColors.TextSecondary,
+                                    cursorColor = QuranColors.ActivePillBorder
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Switch(
+                                        checked = currentSlot.isEnabled,
+                                        onCheckedChange = { onToggleSlotEnabled(selectedSlotIndex) },
+                                        colors = quranSwitchColors()
+                                    )
+                                    Text(
+                                        text = if (currentSlot.isEnabled) "هذا الموعد مفعّل" else "هذا الموعد متوقف",
+                                        fontSize = 13.sp,
+                                        color = if (currentSlot.isEnabled) QuranColors.TextPrimary else QuranColors.TextMuted
+                                    )
+                                }
+
+                                TextButton(onClick = { onRemoveSlot(selectedSlotIndex) }) {
+                                    Text(
+                                        text = "حذف الموعد",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = QuranColors.DangerRed
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 internal fun WirdConfigurationSection(
@@ -88,6 +271,7 @@ internal fun WirdConfigurationSection(
     isAyahModeActive: Boolean,
     isSequential: Boolean,
     calculatedPageCount: Int,
+    activeDailySessionsCount: Int = 1,
     forecast: KhatmaForecast,
     onSelectMode: (WirdSelectionMode) -> Unit,
     onStartSurahSelected: (Int) -> Unit,
@@ -116,7 +300,7 @@ internal fun WirdConfigurationSection(
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Text(
-                text = "📖 تحديد الورد القرآني",
+                text = "الورد القرآني",
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 15.sp,
                 color = QuranColors.TextPrimary
@@ -387,6 +571,7 @@ internal fun WirdConfigurationSection(
                 startPage = startPage,
                 endPage = endPage,
                 calculatedPageCount = calculatedPageCount,
+                activeDailySessionsCount = activeDailySessionsCount,
                 forecast = forecast
             )
 
@@ -399,16 +584,16 @@ internal fun WirdConfigurationSection(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isSequential) "الورد المتسلسل التلقائي" else "ورد ثابت محدد",
+                        text = if (isSequential) "ورد متسلسل" else "ورد ثابت",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = QuranColors.TextPrimary
                     )
                     Text(
                         text = if (isSequential) {
-                            "يتقدم تلقائياً كل يوم للصفحات التالية لختم المصحف"
+                            "ينتقل تلقائياً للصفحات التالية في كل مرة"
                         } else {
-                            "قراءة نفس السور أو الصفحات يومياً دون تقدم"
+                            "يكرر نفس الصفحات في كل مرة"
                         },
                         fontSize = 12.sp,
                         color = QuranColors.TextSecondary,
@@ -541,6 +726,7 @@ internal fun WirdLivePreviewBox(
     startPage: Int,
     endPage: Int,
     calculatedPageCount: Int,
+    activeDailySessionsCount: Int = 1,
     forecast: KhatmaForecast
 ) {
     val isVeryLarge = calculatedPageCount > 20
@@ -576,7 +762,7 @@ internal fun WirdLivePreviewBox(
                 val surahForecast = QuranStructure.calculateSurahWirdForecast(
                     surahNumber = selectedStartSurah,
                     startAyah = safeStartAyah,
-                    dailyAyahs = safeDailyAyah
+                    dailyAyahs = safeDailyAyah * activeDailySessionsCount.coerceAtLeast(1)
                 )
                 val estimatedTime = AlarmUiFormatters.formatEstimatedReadingTime(
                     pageCount = calculatedPageCount,
@@ -590,14 +776,14 @@ internal fun WirdLivePreviewBox(
                 }
 
                 Text(
-                    text = "معاينة الورد: سورة ${sameSurah.nameArabic} • من آية $safeStartAyah إلى آية $safeEndAyah (${AlarmUiFormatters.formatAyahsCount(safeDailyAyah)} • $pagesLabel)",
+                    text = "الورد: سورة ${sameSurah.nameArabic} • من آية $safeStartAyah إلى آية $safeEndAyah (${AlarmUiFormatters.formatAyahsCount(safeDailyAyah)} • $pagesLabel)",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = QuranColors.TextPrimary,
                     lineHeight = 19.sp
                 )
                 Text(
-                    text = "⏱ الوقت التقريبي للقراءة: $estimatedTime",
+                    text = "الوقت التقريبي: $estimatedTime",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     color = QuranColors.ActivePillText
@@ -613,14 +799,18 @@ internal fun WirdLivePreviewBox(
                 val estimatedTime = AlarmUiFormatters.formatEstimatedReadingTime(calculatedPageCount)
 
                 Text(
-                    text = "معاينة الورد: $rangeSummary",
+                    text = "الورد: $rangeSummary",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = QuranColors.TextPrimary,
                     lineHeight = 19.sp
                 )
                 Text(
-                    text = "📊 إجمالي الورد: ${AlarmUiFormatters.formatPagesCount(calculatedPageCount)} • ⏱ الوقت التقريبي: $estimatedTime",
+                    text = if (activeDailySessionsCount > 1) {
+                        "في كل موعد: ${AlarmUiFormatters.formatPagesCount(calculatedPageCount)} ($estimatedTime) • مجموع اليوم: ${AlarmUiFormatters.formatPagesCount(calculatedPageCount * activeDailySessionsCount)}"
+                    } else {
+                        "عدد الصفحات: ${AlarmUiFormatters.formatPagesCount(calculatedPageCount)} • وقت القراءة: $estimatedTime"
+                    },
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     color = QuranColors.ActivePillText,
@@ -636,7 +826,7 @@ internal fun WirdLivePreviewBox(
 
             if (isVeryLarge) {
                 Text(
-                    text = "⚠ تنبيه: الورد كبير جداً (${AlarmUiFormatters.formatPagesCount(calculatedPageCount)})، وقد يتطلب وقتاً طويلاً لإتمامه قبل إغلاق المنبه.",
+                    text = "الورد طويل (${AlarmUiFormatters.formatPagesCount(calculatedPageCount)})، وسيأخذ وقتاً قبل إغلاق المنبه.",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = QuranColors.DangerRed,
@@ -644,7 +834,7 @@ internal fun WirdLivePreviewBox(
                 )
             } else if (isModeratelyLarge) {
                 Text(
-                    text = "⚠ ملاحظة: حجم الورد كبير نسبياً (${AlarmUiFormatters.formatPagesCount(calculatedPageCount)}).",
+                    text = "الورد طويل (${AlarmUiFormatters.formatPagesCount(calculatedPageCount)}).",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     color = QuranColors.WarningOrange,
@@ -760,7 +950,7 @@ internal fun AlarmAudioAndSoundSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "الاهتزاز المتواصل",
+                text = "الاهتزاز",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
                 color = QuranColors.TextPrimary
@@ -826,7 +1016,7 @@ internal fun AlarmAudioAndSoundSection(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Text(
-                    text = "النغمات المتاحة:",
+                    text = "اختر نغمة",
                     fontSize = 12.sp,
                     color = QuranColors.TextSecondary
                 )
@@ -989,14 +1179,14 @@ internal fun LabelSelectionContent(
         onValueChange = { onLabelChanged(it.take(AlarmItem.MAX_LABEL_LENGTH)) },
         label = {
             Text(
-                text = "الوصف المخصص",
+                text = "اسم المنبه",
                 color = QuranColors.TextSecondary,
                 fontSize = 12.sp
             )
         },
         placeholder = {
             Text(
-                text = "أدخل تسمية المنبه...",
+                text = "اكتب اسماً للمنبه (مثل: ورد الصلوات)",
                 color = QuranColors.TextMuted,
                 fontSize = 13.sp
             )
@@ -1070,7 +1260,7 @@ internal fun PageDirectInputDialog(
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "أدخل رقم الصفحة المطلوبة (من $minAllowedPage إلى ${QuranStructure.TOTAL_PAGES}):",
+                        text = "أدخل رقم الصفحة (من $minAllowedPage إلى ${QuranStructure.TOTAL_PAGES}):",
                         color = QuranColors.TextSecondary,
                         fontSize = 13.sp,
                         lineHeight = 19.sp
@@ -1120,10 +1310,10 @@ internal fun PageDirectInputDialog(
                     val parsed = AlarmUiFormatters.normalizeDigitsToAscii(inputText).toIntOrNull()
                     when {
                         parsed == null || parsed !in 1..QuranStructure.TOTAL_PAGES -> {
-                            errorMessage = "يرجى إدخال رقم صفحة صحيح بين 1 و ${QuranStructure.TOTAL_PAGES}"
+                            errorMessage = "أدخل رقم صفحة بين 1 و ${QuranStructure.TOTAL_PAGES}"
                         }
                         parsed < minAllowedPage -> {
-                            errorMessage = "يجب أن تكون صفحة النهاية ($parsed) مساوية أو بعد صفحة البداية ($minAllowedPage)"
+                            errorMessage = "يجب أن تكون صفحة النهاية ($parsed) بعد صفحة البداية ($minAllowedPage) أو مساوية لها"
                         }
                         else -> {
                             onConfirmPage(parsed)

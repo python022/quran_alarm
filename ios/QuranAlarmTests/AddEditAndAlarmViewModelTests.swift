@@ -112,4 +112,38 @@ final class AddEditAndAlarmViewModelTests: XCTestCase {
         audio.stopAlarm()
         XCTAssertEqual(audio.playbackState, .stopped)
     }
+
+    func testDailyPrayerGroupPresetMultipliesKhatmaDailyPace() async {
+        let suiteName = "test.vm.group.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let addVM = AddEditAlarmViewModel()
+        addVM.applyDailySchedulePreset(.fivePrayers)
+        addVM.selectStartPage(1)
+        addVM.selectEndPage(4)
+
+        XCTAssertTrue(addVM.isMultiTimeGroup)
+        XCTAssertEqual(addVM.activeDailySessionsCount, 5)
+        XCTAssertFalse(addVM.toggleDailySlotEnabled(0) && addVM.toggleDailySlotEnabled(1)
+            && addVM.toggleDailySlotEnabled(2) && addVM.toggleDailySlotEnabled(3)
+            && addVM.toggleDailySlotEnabled(4), "Last enabled slot must stay active")
+
+        let addVM2 = AddEditAlarmViewModel()
+        addVM2.applyDailySchedulePreset(.fivePrayers)
+        addVM2.selectStartPage(1)
+        addVM2.selectEndPage(4)
+        let groupAlarm = await addVM2.buildAlarmForSave()
+        XCTAssertNotNil(groupAlarm)
+        XCTAssertEqual(groupAlarm?.dailyTimes.count, 5)
+        XCTAssertEqual(groupAlarm?.pageCount, 4)
+
+        let repo = AlarmRepositoryImpl(userDefaults: defaults)
+        let vm = AlarmViewModel(repository: repo, scheduler: NoOpAlarmScheduler())
+        vm.saveAlarm(groupAlarm!)
+
+        // 4 pages per prayer * 5 prayers = 20 pages/day -> ceil(604 / 20) = 31 days
+        XCTAssertEqual(vm.uiState.khatmaProgress?.dailyPages, 20)
+        XCTAssertEqual(vm.uiState.khatmaProgress?.daysToComplete, 31)
+    }
 }

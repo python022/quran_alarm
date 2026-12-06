@@ -240,7 +240,7 @@ class AlarmSessionStore(
             .putInt(KEY_PROGRESS_CURRENT_PAGE, progress.currentPage)
             .putString(KEY_PROGRESS_COMPLETED_PAGES, completedStr)
             .putString(KEY_PROGRESS_VISITED_LINES, visitedStr)
-            .apply()
+            .commit()
     }
 
     fun clearProgress() {

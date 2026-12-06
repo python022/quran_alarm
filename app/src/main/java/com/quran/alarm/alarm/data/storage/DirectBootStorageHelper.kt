@@ -45,9 +45,13 @@ object DirectBootStorageHelper {
                             migratedKeys.add(key)
                             continue
                         }
-                        // Only migrate CE prefs if DE does not already have newer data
-                        val dePrefsFile = File(File(deviceContext.dataDir, "shared_prefs"), "$prefsName.xml")
-                        if (!dePrefsFile.exists()) {
+                        // Only skip CE migration if DE already has non-empty data; an empty DE prefs file
+                        // created during locked Direct Boot must not block migrating the user's CE alarms.
+                        val dePrefs = deviceContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+                        val hasDeData = dePrefs.all.isNotEmpty()
+                        val cePrefsFile = File(File(appContext.dataDir, "shared_prefs"), "$prefsName.xml")
+                        if (!hasDeData && cePrefsFile.exists()) {
+                            runCatching { deviceContext.deleteSharedPreferences(prefsName) }
                             runCatching { deviceContext.moveSharedPreferencesFrom(appContext, prefsName) }
                         }
                         migratedKeys.add(key)
@@ -62,7 +66,8 @@ object DirectBootStorageHelper {
                             continue
                         }
                         val deDbFile = deviceContext.getDatabasePath(dbName)
-                        if (!deDbFile.exists()) {
+                        val ceDbFile = appContext.getDatabasePath(dbName)
+                        if ((!deDbFile.exists() || deDbFile.length() == 0L) && ceDbFile.exists()) {
                             runCatching { deviceContext.moveDatabaseFrom(appContext, dbName) }
                         }
                         migratedKeys.add(key)

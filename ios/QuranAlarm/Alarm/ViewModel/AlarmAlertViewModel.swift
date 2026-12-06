@@ -88,6 +88,7 @@ public final class AlarmAlertViewModel: ObservableObject {
     private var initializeTask: Task<Void, Never>?
     private var loadPageTask: Task<Void, Never>?
     private var visitedLineByPage: [Int: Int] = [:]
+    private var userRequestedReadingStage: Bool = false
 
     public var isInitialized: Bool {
         uiState.isInitialized
@@ -134,6 +135,7 @@ public final class AlarmAlertViewModel: ObservableObject {
         initializeTask?.cancel()
         loadPageTask?.cancel()
         visitedLineByPage.removeAll()
+        userRequestedReadingStage = (initialStageOverride == .mushafReading)
 
         let prelimStart = min(max(rawStartPage, 1), 604)
         let prelimCount = max(rawPageCount, 1)
@@ -208,7 +210,9 @@ public final class AlarmAlertViewModel: ObservableObject {
             let safeEndPage = computedWirdPages.last ?? safeStartPage
 
             let restoredStage = restored.flatMap { AlarmAlertStage(rawValue: $0.stageName) }
-            let initialStage = initialStageOverride ?? restoredStage ?? .ringing
+            let initialStage: AlarmAlertStage = self.userRequestedReadingStage
+                ? .mushafReading
+                : (initialStageOverride ?? restoredStage ?? .ringing)
             let initialPage: Int
             if let savedPage = restored?.currentPage, computedWirdPages.contains(savedPage) {
                 initialPage = savedPage
@@ -251,6 +255,7 @@ public final class AlarmAlertViewModel: ObservableObject {
     }
 
     public func startReadingWird() {
+        userRequestedReadingStage = true
         onSilenceAudio()
         if uiState.alarmId >= 0 {
             alarmScheduler.cancelFollowUps(alarmId: uiState.alarmId)
@@ -275,7 +280,7 @@ public final class AlarmAlertViewModel: ObservableObject {
 
             if lines.isEmpty {
                 self.uiState.isLoading = false
-                self.uiState.loadError = "تعذر تحميل أسطر صفحة المصحف. يرجى المحاولة مرة أخرى."
+                self.uiState.loadError = "تعذر تحميل أسطر الصفحة، حاول مرة أخرى."
                 return
             }
 
@@ -299,6 +304,13 @@ public final class AlarmAlertViewModel: ObservableObject {
 
             let image = await self.pageManager?.loadPageImage(pageNumber: safePage)
             guard !Task.isCancelled else { return }
+
+            if self.pageManager != nil && image == nil {
+                self.uiState.isLoading = false
+                self.uiState.currentImage = nil
+                self.uiState.loadError = "تعذر عرض صورة الصفحة، حاول مرة أخرى."
+                return
+            }
 
             let allowedLines: [LineRect]
             if let range = ayahLineRange {
@@ -520,8 +532,16 @@ public final class AlarmAlertViewModel: ObservableObject {
                 return
             }
             if alarmId >= 0, let currentAlarm = self.alarmRepository.getAlarmById(alarmId) {
-                let willRepeat = !currentAlarm.repeatDays.isEmpty
-                var advancedAlarm = currentAlarm.advanceToNextWird().copyWith(isEnabled: willRepeat)
+                let nowMillis = AlarmItem.currentMillis()
+                let remainingSameDayOneShot: Int64? = currentAlarm.repeatDays.isEmpty
+                    ? (currentAlarm.getNextSameDayOneShotTriggerMillis(afterMillis: nowMillis)
+                        ?? currentAlarm.explicitTriggerMillis.flatMap { $0 > nowMillis ? $0 : nil })
+                    : nil
+                let willRepeat = !currentAlarm.repeatDays.isEmpty || remainingSameDayOneShot != nil
+                var advancedAlarm = currentAlarm.advanceToNextWird().copyWith(
+                    isEnabled: willRepeat,
+                    explicitTriggerMillis: .some(remainingSameDayOneShot)
+                )
 
                 if advancedAlarm.isAyahMode, let surahNum = advancedAlarm.wirdSurahNumber {
                     let nextStartAyah = advancedAlarm.startAyah ?? 1

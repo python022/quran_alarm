@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -46,6 +48,7 @@ import com.quran.alarm.ui.theme.quranSwitchColors
  * Keeps top row full-width so "ورد متسلسل" is never clipped, stretches Surah & Sound badges,
  * isolates vibration as an icon, and delegates deletion into the edit screen to prevent accidental taps.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AlarmCardItem(
     alarm: AlarmItem,
@@ -53,6 +56,8 @@ fun AlarmCardItem(
     onToggle: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val nowMillis = System.currentTimeMillis()
+    val displaySlot = rememberDisplaySlot(alarm, nowMillis)
     val containerColor by animateColorAsState(
         targetValue = if (alarm.isEnabled) QuranColors.BgCard else QuranColors.BgCard.copy(alpha = 0.65f),
         label = "alarmCardBg"
@@ -63,7 +68,7 @@ fun AlarmCardItem(
     )
     val hasActiveSnooze = alarm.isEnabled &&
         alarm.snoozeTriggerMillis != null &&
-        alarm.snoozeTriggerMillis > System.currentTimeMillis()
+        alarm.snoozeTriggerMillis > nowMillis
 
     Card(
         modifier = modifier
@@ -91,7 +96,7 @@ fun AlarmCardItem(
                 ) {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                         Text(
-                            text = AlarmUiFormatters.formatDigits12HourPadded(alarm.hour, alarm.minute),
+                            text = AlarmUiFormatters.formatDigits12HourPadded(displaySlot.hour, displaySlot.minute),
                             fontSize = 32.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -101,7 +106,7 @@ fun AlarmCardItem(
                     }
 
                     Text(
-                        text = AlarmUiFormatters.getPeriodLabel(alarm.hour),
+                        text = AlarmUiFormatters.getPeriodLabel(displaySlot.hour),
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -135,6 +140,64 @@ fun AlarmCardItem(
                     onCheckedChange = onToggle,
                     colors = quranSwitchColors()
                 )
+            }
+
+            if (alarm.isMultiTimeGroup) {
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = QuranColors.GoldBadgeBg,
+                        border = BorderStroke(1.dp, QuranColors.GoldBadgeBorder)
+                    ) {
+                        Text(
+                            text = AlarmUiFormatters.formatDailySessionsCount(alarm.activeDailySessionsCount),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (alarm.isEnabled) QuranColors.GoldBadgeText else QuranColors.TextMuted,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    alarm.effectiveDailyTimes.forEach { slot ->
+                        val isNextSlot = alarm.isEnabled &&
+                            slot.isEnabled &&
+                            slot.minutesOfDay == displaySlot.minutesOfDay
+                        val pillBg = when {
+                            isNextSlot -> QuranColors.ActivePillBg
+                            slot.isEnabled -> QuranColors.BgElevated
+                            else -> QuranColors.BgPrimary.copy(alpha = 0.55f)
+                        }
+                        val pillBorder = when {
+                            isNextSlot -> QuranColors.ActivePillBorder
+                            slot.isEnabled -> QuranColors.BorderSubtle
+                            else -> QuranColors.BorderSubtle.copy(alpha = 0.4f)
+                        }
+                        val pillText = when {
+                            !alarm.isEnabled || !slot.isEnabled -> QuranColors.TextMuted
+                            isNextSlot -> QuranColors.ActivePillText
+                            else -> QuranColors.TextSecondary
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = pillBg,
+                            border = BorderStroke(1.dp, pillBorder)
+                        ) {
+                            Text(
+                                text = AlarmUiFormatters.formatDailySlotChip(slot),
+                                fontSize = 11.sp,
+                                fontWeight = if (isNextSlot) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
+                                color = pillText,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(6.dp))
@@ -237,3 +300,10 @@ fun AlarmCardItem(
         }
     }
 }
+
+private fun rememberDisplaySlot(alarm: AlarmItem, nowMillis: Long) =
+    if (alarm.isMultiTimeGroup) {
+        alarm.getNextScheduledSlot(nowMillis)
+    } else {
+        alarm.effectiveDailyTimes.first()
+    }

@@ -93,4 +93,47 @@ final class AlarmFormattersAndRecurrenceTests: XCTestCase {
         XCTAssertNil(repo.getAlarmById(42))
         XCTAssertTrue(repo.getAllAlarms().isEmpty)
     }
+
+    func testMultiTimeDailyGroupRecurrenceAndBackwardCompatibleDecoding() throws {
+        let cal = AlarmItem.gregorianCalendar()
+        let day1At0430 = cal.date(from: DateComponents(year: 2026, month: 6, day: 15, hour: 4, minute: 30, second: 0))!
+        let day1At1300 = cal.date(from: DateComponents(year: 2026, month: 6, day: 15, hour: 13, minute: 0, second: 0))!
+        let day1At2000 = cal.date(from: DateComponents(year: 2026, month: 6, day: 15, hour: 20, minute: 0, second: 0))!
+
+        var group = AlarmItem(
+            id: 55,
+            hour: 5,
+            minute: 0,
+            repeatDays: Set(1...7),
+            label: "ورد الصلوات الخمس",
+            startPage: 1,
+            pageCount: 4,
+            isSequential: true,
+            dailyTimes: DailySchedulePreset.fivePrayers.slots
+        )
+        XCTAssertTrue(group.isMultiTimeGroup)
+        XCTAssertEqual(group.activeDailySessionsCount, 5)
+
+        let tFajr = group.getNextTriggerMillis(fromMillis: Int64(day1At0430.timeIntervalSince1970 * 1000))
+        XCTAssertEqual(cal.component(.hour, from: Date(timeIntervalSince1970: Double(tFajr) / 1000)), 5)
+        XCTAssertEqual(group.displayLabelMatchingTime(tFajr), "ورد الصلوات الخمس • الفجر")
+
+        group = group.advanceToNextWird()
+        XCTAssertEqual(group.startPage, 5)
+
+        let tAsr = group.getNextTriggerMillis(fromMillis: Int64(day1At1300.timeIntervalSince1970 * 1000))
+        XCTAssertEqual(cal.component(.hour, from: Date(timeIntervalSince1970: Double(tAsr) / 1000)), 15)
+        XCTAssertEqual(cal.component(.minute, from: Date(timeIntervalSince1970: Double(tAsr) / 1000)), 30)
+        XCTAssertEqual(group.displayLabelMatchingTime(tAsr), "ورد الصلوات الخمس • العصر")
+
+        let tTomorrow = group.getNextTriggerMillis(fromMillis: Int64(day1At2000.timeIntervalSince1970 * 1000))
+        XCTAssertEqual(cal.component(.day, from: Date(timeIntervalSince1970: Double(tTomorrow) / 1000)), 16)
+        XCTAssertEqual(cal.component(.hour, from: Date(timeIntervalSince1970: Double(tTomorrow) / 1000)), 5)
+
+        // Legacy JSON without dailyTimes field must decode cleanly
+        let legacyJson = #"{"id":9,"hour":5,"minute":15,"targetPage":1}"#.data(using: .utf8)!
+        let decodedLegacy = try JSONDecoder().decode(AlarmItem.self, from: legacyJson)
+        XCTAssertEqual(decodedLegacy.dailyTimes, [])
+        XCTAssertEqual(decodedLegacy.effectiveDailyTimes.count, 1)
+    }
 }

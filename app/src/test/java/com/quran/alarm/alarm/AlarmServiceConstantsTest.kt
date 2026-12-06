@@ -32,18 +32,25 @@ class AlarmServiceConstantsTest {
 
     @Test
     fun verifyServiceDeclaredInManifest() {
-        val manifestFile = File("src/main/AndroidManifest.xml")
-        if (manifestFile.exists()) {
-            val content = manifestFile.readText()
-            assertTrue(
-                "AlarmForegroundService must be declared in AndroidManifest",
-                content.contains("AlarmForegroundService")
-            )
-            assertTrue(
-                "foregroundServiceType must be mediaPlayback",
-                content.contains("mediaPlayback")
-            )
-        }
+        val manifestFile = listOf(
+            File("src/main/AndroidManifest.xml"),
+            File("app/src/main/AndroidManifest.xml")
+        ).firstOrNull { it.exists() }
+        assertNotNull("AndroidManifest.xml must exist for verification", manifestFile)
+        val content = manifestFile!!.readText()
+        assertTrue(
+            "AlarmForegroundService must be declared in AndroidManifest",
+            content.contains("AlarmForegroundService")
+        )
+        assertTrue(
+            "foregroundServiceType must be mediaPlayback",
+            content.contains("mediaPlayback")
+        )
+        val normalized = content.replace("\r\n", "\n")
+        assertTrue(
+            "TimeAndPackageChangeReceiver must not be exported to third-party apps",
+            normalized.contains("TimeAndPackageChangeReceiver\"\n            android:directBootAware=\"true\"\n            android:exported=\"false\"")
+        )
     }
 }
 

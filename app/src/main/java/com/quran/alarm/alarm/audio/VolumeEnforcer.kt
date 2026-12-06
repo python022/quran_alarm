@@ -124,13 +124,13 @@ class VolumeEnforcer(
             val desiredTarget = ((maxVolume * targetVolumePercent + 99) / 100).coerceIn(1, maxVolume)
             val effectiveTarget = cappedMaxVolume?.let { minOf(desiredTarget, it) } ?: desiredTarget
             val currentVolume = audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
-            if (currentVolume < effectiveTarget) {
+            if (currentVolume != effectiveTarget) {
                 isSelfVolumeChange = true
                 lastSelfSetElapsedMs = elapsedRealtimeProvider()
                 try {
                     audioManager.setStreamVolume(AudioManager.STREAM_ALARM, effectiveTarget, 0)
                     val actualAfter = audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
-                    if (actualAfter < effectiveTarget && actualAfter <= currentVolume) {
+                    if (currentVolume < effectiveTarget && actualAfter < effectiveTarget && actualAfter <= currentVolume) {
                         // System or Bluetooth headset capped volume below target: avoid infinite IPC loop
                         cappedMaxVolume = actualAfter
                     }

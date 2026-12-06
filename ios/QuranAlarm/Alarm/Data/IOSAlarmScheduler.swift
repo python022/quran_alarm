@@ -30,23 +30,43 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
     public static let followUpOffsetsSeconds = [30, 60, 90]
     public static let postTriggerWindowMillis: Int64 = 95_000
 
+    private static let knownIdsStorageKey = "quran_alarm_known_scheduled_ids_v1"
+
     private let center: UserNotificationCentering
     private let isUITestMode: Bool
     private let activeAlarmsProvider: (() -> [AlarmItem])?
     private let nowProvider: () -> Date
+    private let userDefaults: UserDefaults
     private let lock = NSLock()
     private var knownScheduledAlarmIds = Set<Int>()
 
+    private static func defaultUITestMode() -> Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.arguments.contains("-UITestMode")
+        #else
+        return false
+        #endif
+    }
+
     public init(
         center: UserNotificationCentering = UNUserNotificationCenter.current(),
-        isUITestMode: Bool = ProcessInfo.processInfo.arguments.contains("-UITestMode"),
+        isUITestMode: Bool? = nil,
         activeAlarmsProvider: (() -> [AlarmItem])? = nil,
-        nowProvider: @escaping () -> Date = { Date() }
+        nowProvider: @escaping () -> Date = { Date() },
+        userDefaults: UserDefaults = .standard
     ) {
         self.center = center
-        self.isUITestMode = isUITestMode
+        self.isUITestMode = isUITestMode ?? Self.defaultUITestMode()
         self.activeAlarmsProvider = activeAlarmsProvider
         self.nowProvider = nowProvider
+        self.userDefaults = userDefaults
+        if let saved = userDefaults.array(forKey: Self.knownIdsStorageKey) as? [Int] {
+            self.knownScheduledAlarmIds = Set(saved)
+        }
+    }
+
+    private func persistKnownIdsLocked() {
+        userDefaults.set(Array(knownScheduledAlarmIds), forKey: Self.knownIdsStorageKey)
     }
 
     public static func notificationIdentifier(alarmId: Int, tag: String) -> String {
@@ -55,27 +75,32 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
 
     public static func followUpIdentifiers(for alarmId: Int) -> [String] {
         var tags: [String] = []
-        tags.reserveCapacity(30)
+        tags.reserveCapacity(400)
+        let prefixes = [""] + (0..<AlarmItem.maxDailyTimes).map { "s\($0)_" }
         for index in 1...3 {
-            tags.append("oneshot_\(index)")
             tags.append("snooze_\(index)")
-            tags.append("repeat_daily_f\(index)")
-            tags.append("repeat_next_\(index)")
-            for weekday in 1...7 {
-                tags.append("repeat_d\(weekday)_f\(index)")
+            for prefix in prefixes {
+                tags.append("\(prefix)oneshot_\(index)")
+                tags.append("\(prefix)repeat_daily_f\(index)")
+                tags.append("\(prefix)repeat_next_\(index)")
+                for weekday in 1...7 {
+                    tags.append("\(prefix)repeat_d\(weekday)_f\(index)")
+                    tags.append("\(prefix)repeat_next_d\(weekday)_\(index)")
+                }
             }
         }
         return tags.map { notificationIdentifier(alarmId: alarmId, tag: $0) }
     }
 
     public static func allIdentifiers(for alarmId: Int) -> [String] {
-        var tags: [String] = [
-            "oneshot_0",
-            "snooze_0",
-            "repeat_daily_0"
-        ]
-        for weekday in 1...7 {
-            tags.append("repeat_d\(weekday)")
+        var tags: [String] = ["snooze_0"]
+        let prefixes = [""] + (0..<AlarmItem.maxDailyTimes).map { "s\($0)_" }
+        for prefix in prefixes {
+            tags.append("\(prefix)oneshot_0")
+            tags.append("\(prefix)repeat_daily_0")
+            for weekday in 1...7 {
+                tags.append("\(prefix)repeat_d\(weekday)")
+            }
         }
         let primaryIds = tags.map { notificationIdentifier(alarmId: alarmId, tag: $0) }
         return primaryIds + followUpIdentifiers(for: alarmId)
@@ -143,6 +168,10 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
 
     public func cancel(alarmId: Int) {
         guard !isUITestMode else { return }
+        lock.lock()
+        knownScheduledAlarmIds.remove(alarmId)
+        persistKnownIdsLocked()
+        lock.unlock()
         let ids = Self.allIdentifiers(for: alarmId)
         center.removePendingNotificationRequests(withIdentifiers: ids)
         center.removeDeliveredNotifications(withIdentifiers: ids)
@@ -163,18 +192,21 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
 
         lock.lock()
         var idsToClear = knownScheduledAlarmIds
+        var nextKnownIds = Set<Int>()
         for alarm in alarms {
             idsToClear.insert(alarm.id)
             if alarm.isEnabled {
-                knownScheduledAlarmIds.insert(alarm.id)
-            } else {
-                knownScheduledAlarmIds.remove(alarm.id)
+                nextKnownIds.insert(alarm.id)
             }
         }
+        knownScheduledAlarmIds = nextKnownIds
+        persistKnownIdsLocked()
         lock.unlock()
 
         for alarmId in idsToClear {
-            cancel(alarmId: alarmId)
+            let ids = Self.allIdentifiers(for: alarmId)
+            center.removePendingNotificationRequests(withIdentifiers: ids)
+            center.removeDeliveredNotifications(withIdentifiers: ids)
         }
 
         let enabled = alarms.filter(\.isEnabled)
@@ -198,6 +230,7 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
         for alarm in sorted {
             knownScheduledAlarmIds.insert(alarm.id)
         }
+        persistKnownIdsLocked()
         lock.unlock()
 
         var remainingBudget = Self.maxNotificationBudget
@@ -251,6 +284,8 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
         calendar: Calendar
     ) -> [UNNotificationRequest] {
         var requests: [UNNotificationRequest] = []
+        let slots = alarm.enabledDailyTimes
+        let useSlotPrefix = slots.count > 1
 
         if let snoozeMillis {
             requests.append(
@@ -259,6 +294,7 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
                     triggerMillis: snoozeMillis,
                     tag: "snooze_0",
                     followUpIndex: 0,
+                    slot: nil,
                     calendar: calendar
                 )
             )
@@ -266,39 +302,49 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
 
         if alarm.repeatDays.isEmpty {
             if !alarm.isOneShotExpired(nowMillis: nowMillis) {
-                let triggerMillis = alarm.getNextTriggerMillis(fromMillis: nowMillis)
-                requests.append(
-                    makeOneShotRequest(
-                        alarm: alarm,
-                        triggerMillis: triggerMillis,
-                        tag: "oneshot_0",
-                        followUpIndex: 0,
-                        calendar: calendar
+                let oneShotTriggers = upcomingOneShotTriggers(alarm: alarm, slots: slots, nowMillis: nowMillis, calendar: calendar)
+                for (slotIdx, slot, triggerMillis) in oneShotTriggers {
+                    let prefix = useSlotPrefix ? "s\(slotIdx)_" : ""
+                    requests.append(
+                        makeOneShotRequest(
+                            alarm: alarm,
+                            triggerMillis: triggerMillis,
+                            tag: "\(prefix)oneshot_0",
+                            followUpIndex: 0,
+                            slot: slot,
+                            calendar: calendar
+                        )
                     )
-                )
+                }
             }
         } else if alarm.repeatDays.count == 7 {
-            var comps = DateComponents()
-            comps.calendar = calendar
-            comps.hour = alarm.hour
-            comps.minute = alarm.minute
-            comps.second = 0
-            let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
-            let content = buildContent(for: alarm, followUpIndex: 0)
-            let id = Self.notificationIdentifier(alarmId: alarm.id, tag: "repeat_daily_0")
-            requests.append(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
-        } else {
-            for weekday in alarm.repeatDays.sorted() {
+            for (slotIdx, slot) in slots.enumerated() {
+                let prefix = useSlotPrefix ? "s\(slotIdx)_" : ""
                 var comps = DateComponents()
                 comps.calendar = calendar
-                comps.weekday = weekday
-                comps.hour = alarm.hour
-                comps.minute = alarm.minute
+                comps.hour = slot.hour
+                comps.minute = slot.minute
                 comps.second = 0
                 let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
-                let content = buildContent(for: alarm, followUpIndex: 0)
-                let id = Self.notificationIdentifier(alarmId: alarm.id, tag: "repeat_d\(weekday)")
+                let content = buildContent(for: alarm, followUpIndex: 0, slot: slot)
+                let id = Self.notificationIdentifier(alarmId: alarm.id, tag: "\(prefix)repeat_daily_0")
                 requests.append(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
+            }
+        } else {
+            for (slotIdx, slot) in slots.enumerated() {
+                let prefix = useSlotPrefix ? "s\(slotIdx)_" : ""
+                for weekday in alarm.repeatDays.sorted() {
+                    var comps = DateComponents()
+                    comps.calendar = calendar
+                    comps.weekday = weekday
+                    comps.hour = slot.hour
+                    comps.minute = slot.minute
+                    comps.second = 0
+                    let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
+                    let content = buildContent(for: alarm, followUpIndex: 0, slot: slot)
+                    let id = Self.notificationIdentifier(alarmId: alarm.id, tag: "\(prefix)repeat_d\(weekday)")
+                    requests.append(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
+                }
             }
         }
 
@@ -313,13 +359,11 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
         calendar: Calendar
     ) -> [[UNNotificationRequest]] {
         var tiers: [[UNNotificationRequest]] = [[], [], []]
-        let inPostTriggerWindow = isWithinPostTriggerWindow(alarm: alarm, nowDate: nowDate, nowMillis: nowMillis, calendar: calendar)
-        let oneShotBaseMillis: Int64? = (alarm.repeatDays.isEmpty && !alarm.isOneShotExpired(nowMillis: nowMillis))
-            ? alarm.getNextTriggerMillis(fromMillis: nowMillis)
-            : nil
-        let nextRepeatingMillis: Int64? = (!alarm.repeatDays.isEmpty && inPostTriggerWindow)
-            ? alarm.copyWith(explicitTriggerMillis: .some(nil), snoozeTriggerMillis: .some(nil)).getNextTriggerMillis(fromMillis: nowMillis)
-            : nil
+        let slots = alarm.enabledDailyTimes
+        let useSlotPrefix = slots.count > 1
+        let oneShotTriggers: [(Int, DailyAlarmTime, Int64)] = (alarm.repeatDays.isEmpty && !alarm.isOneShotExpired(nowMillis: nowMillis))
+            ? upcomingOneShotTriggers(alarm: alarm, slots: slots, nowMillis: nowMillis, calendar: calendar)
+            : []
 
         for (idx, offset) in Self.followUpOffsetsSeconds.enumerated() {
             let followUpIndex = idx + 1
@@ -332,57 +376,111 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
                         triggerMillis: snoozeMillis + Int64(offset) * 1000,
                         tag: "snooze_\(followUpIndex)",
                         followUpIndex: followUpIndex,
+                        slot: nil,
                         calendar: calendar
                     )
                 )
             }
 
-            if let oneShotBaseMillis {
-                tierRequests.append(
-                    makeOneShotRequest(
-                        alarm: alarm,
-                        triggerMillis: oneShotBaseMillis + Int64(offset) * 1000,
-                        tag: "oneshot_\(followUpIndex)",
-                        followUpIndex: followUpIndex,
-                        calendar: calendar
-                    )
-                )
-            } else if !alarm.repeatDays.isEmpty {
-                if let nextRepeatingMillis {
+            if !oneShotTriggers.isEmpty {
+                for (slotIdx, slot, baseMillis) in oneShotTriggers {
+                    let prefix = useSlotPrefix ? "s\(slotIdx)_" : ""
                     tierRequests.append(
                         makeOneShotRequest(
                             alarm: alarm,
-                            triggerMillis: nextRepeatingMillis + Int64(offset) * 1000,
-                            tag: "repeat_next_\(followUpIndex)",
+                            triggerMillis: baseMillis + Int64(offset) * 1000,
+                            tag: "\(prefix)oneshot_\(followUpIndex)",
                             followUpIndex: followUpIndex,
+                            slot: slot,
                             calendar: calendar
                         )
                     )
-                } else if alarm.repeatDays.count == 7 {
-                    let comps = shiftedClockComponents(
-                        weekday: nil,
-                        hour: alarm.hour,
-                        minute: alarm.minute,
-                        offsetSeconds: offset,
-                        targetCalendar: calendar
+                }
+            } else if !alarm.repeatDays.isEmpty {
+                for (slotIdx, slot) in slots.enumerated() {
+                    let prefix = useSlotPrefix ? "s\(slotIdx)_" : ""
+                    let recentOcc = recentSlotOccurrence(
+                        slot: slot,
+                        repeatDays: alarm.repeatDays,
+                        nowDate: nowDate,
+                        nowMillis: nowMillis,
+                        calendar: calendar
                     )
-                    let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
-                    let content = buildContent(for: alarm, followUpIndex: followUpIndex)
-                    let id = Self.notificationIdentifier(alarmId: alarm.id, tag: "repeat_daily_f\(followUpIndex)")
-                    tierRequests.append(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
-                } else {
-                    for weekday in alarm.repeatDays.sorted() {
-                        let comps = shiftedClockComponents(
-                            weekday: weekday,
-                            hour: alarm.hour,
-                            minute: alarm.minute,
-                            offsetSeconds: offset,
-                            targetCalendar: calendar
+                    let offsetStillUpcomingToday = recentOcc.map { occ in
+                        (occ.baseMillis + Int64(offset) * 1000) > nowMillis
+                    } ?? false
+
+                    if alarm.repeatDays.count == 7 {
+                        let singleSlotAlarm = AlarmItem(
+                            id: alarm.id,
+                            hour: slot.hour,
+                            minute: slot.minute,
+                            repeatDays: alarm.repeatDays,
+                            isEnabled: true
                         )
-                        let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
-                        let content = buildContent(for: alarm, followUpIndex: followUpIndex)
-                        let id = Self.notificationIdentifier(alarmId: alarm.id, tag: "repeat_d\(weekday)_f\(followUpIndex)")
-                        tierRequests.append(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
+                        if offsetStillUpcomingToday {
+                            let nextSlotMillis = singleSlotAlarm.getNextTriggerMillis(fromMillis: nowMillis)
+                            tierRequests.append(
+                                makeOneShotRequest(
+                                    alarm: alarm,
+                                    triggerMillis: nextSlotMillis + Int64(offset) * 1000,
+                                    tag: "\(prefix)repeat_next_\(followUpIndex)",
+                                    followUpIndex: followUpIndex,
+                                    slot: slot,
+                                    calendar: calendar
+                                )
+                            )
+                        } else {
+                            let comps = shiftedClockComponents(
+                                weekday: nil,
+                                hour: slot.hour,
+                                minute: slot.minute,
+                                offsetSeconds: offset,
+                                targetCalendar: calendar
+                            )
+                            let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
+                            let content = buildContent(for: alarm, followUpIndex: followUpIndex, slot: slot)
+                            let id = Self.notificationIdentifier(alarmId: alarm.id, tag: "\(prefix)repeat_daily_f\(followUpIndex)")
+                            tierRequests.append(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
+                        }
+                    } else {
+                        for weekday in alarm.repeatDays.sorted() {
+                            if offsetStillUpcomingToday, let occ = recentOcc, occ.weekday == weekday {
+                                if let nextForDay = nextOccurrenceMillis(
+                                    forWeekday: weekday,
+                                    hour: slot.hour,
+                                    minute: slot.minute,
+                                    afterMillis: nowMillis + Int64(offset) * 1000,
+                                    calendar: calendar
+                                ) {
+                                    let nextTag = useSlotPrefix
+                                        ? "\(prefix)repeat_next_d\(weekday)_\(followUpIndex)"
+                                        : "repeat_next_\(followUpIndex)"
+                                    tierRequests.append(
+                                        makeOneShotRequest(
+                                            alarm: alarm,
+                                            triggerMillis: nextForDay + Int64(offset) * 1000,
+                                            tag: nextTag,
+                                            followUpIndex: followUpIndex,
+                                            slot: slot,
+                                            calendar: calendar
+                                        )
+                                    )
+                                }
+                            } else {
+                                let comps = shiftedClockComponents(
+                                    weekday: weekday,
+                                    hour: slot.hour,
+                                    minute: slot.minute,
+                                    offsetSeconds: offset,
+                                    targetCalendar: calendar
+                                )
+                                let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
+                                let content = buildContent(for: alarm, followUpIndex: followUpIndex, slot: slot)
+                                let id = Self.notificationIdentifier(alarmId: alarm.id, tag: "\(prefix)repeat_d\(weekday)_f\(followUpIndex)")
+                                tierRequests.append(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
+                            }
+                        }
                     }
                 }
             }
@@ -393,28 +491,94 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
         return tiers
     }
 
-    private func isWithinPostTriggerWindow(
+    private func upcomingOneShotTriggers(
         alarm: AlarmItem,
+        slots: [DailyAlarmTime],
+        nowMillis: Int64,
+        calendar: Calendar
+    ) -> [(Int, DailyAlarmTime, Int64)] {
+        if slots.count <= 1 {
+            let slot = slots.first ?? DailyAlarmTime(hour: alarm.hour, minute: alarm.minute)
+            return [(0, slot, alarm.getNextTriggerMillis(fromMillis: nowMillis))]
+        }
+        let firstTriggerMillis = alarm.getNextTriggerMillis(fromMillis: nowMillis)
+        let cycleDate = Date(timeIntervalSince1970: Double(firstTriggerMillis) / 1000.0)
+        let dayComps = calendar.dateComponents([.year, .month, .day], from: cycleDate)
+        var results: [(Int, DailyAlarmTime, Int64)] = []
+        for (slotIdx, slot) in slots.enumerated() {
+            var comps = DateComponents()
+            comps.year = dayComps.year
+            comps.month = dayComps.month
+            comps.day = dayComps.day
+            comps.hour = slot.hour
+            comps.minute = slot.minute
+            comps.second = 0
+            if let fireDate = calendar.date(from: comps) {
+                let fireMillis = Int64((fireDate.timeIntervalSince1970 * 1000.0).rounded())
+                if fireMillis > nowMillis {
+                    results.append((slotIdx, slot, fireMillis))
+                }
+            }
+        }
+        if results.isEmpty {
+            results.append((0, slots[0], firstTriggerMillis))
+        }
+        return results
+    }
+
+    private func recentSlotOccurrence(
+        slot: DailyAlarmTime,
+        repeatDays: Set<Int>,
         nowDate: Date,
         nowMillis: Int64,
         calendar: Calendar
-    ) -> Bool {
-        guard !alarm.repeatDays.isEmpty else { return false }
-        let nowComps = calendar.dateComponents([.year, .month, .day, .weekday], from: nowDate)
-        guard let weekday = nowComps.weekday, alarm.repeatDays.contains(weekday) else {
-            return false
+    ) -> (baseMillis: Int64, weekday: Int)? {
+        guard !repeatDays.isEmpty else { return nil }
+        // Check both today and yesterday to properly handle 23:59 -> 00:00 midnight rollover.
+        for dayOffset in [0, -1] {
+            guard let refDate = calendar.date(byAdding: .day, value: dayOffset, to: nowDate) else { continue }
+            let comps = calendar.dateComponents([.year, .month, .day, .weekday], from: refDate)
+            guard let weekday = comps.weekday, repeatDays.contains(weekday) else { continue }
+            var baseComps = DateComponents()
+            baseComps.year = comps.year
+            baseComps.month = comps.month
+            baseComps.day = comps.day
+            baseComps.hour = slot.hour
+            baseComps.minute = slot.minute
+            baseComps.second = 0
+            guard let baseDate = calendar.date(from: baseComps) else { continue }
+            let baseMillis = Int64((baseDate.timeIntervalSince1970 * 1000.0).rounded())
+            let delta = nowMillis - baseMillis
+            if delta >= 0 && delta < Self.postTriggerWindowMillis {
+                return (baseMillis, weekday)
+            }
         }
-        var baseComps = DateComponents()
-        baseComps.year = nowComps.year
-        baseComps.month = nowComps.month
-        baseComps.day = nowComps.day
-        baseComps.hour = alarm.hour
-        baseComps.minute = alarm.minute
-        baseComps.second = 0
-        guard let todayBase = calendar.date(from: baseComps) else { return false }
-        let todayBaseMillis = Int64((todayBase.timeIntervalSince1970 * 1000.0).rounded())
-        let delta = nowMillis - todayBaseMillis
-        return delta >= 0 && delta < Self.postTriggerWindowMillis
+        return nil
+    }
+
+    private func nextOccurrenceMillis(
+        forWeekday weekday: Int,
+        hour: Int,
+        minute: Int,
+        afterMillis: Int64,
+        calendar: Calendar
+    ) -> Int64? {
+        let afterDate = Date(timeIntervalSince1970: Double(afterMillis) / 1000.0)
+        for dayOffset in 1...8 {
+            guard let candidateDate = calendar.date(byAdding: .day, value: dayOffset, to: afterDate) else { continue }
+            var comps = calendar.dateComponents([.year, .month, .day, .weekday], from: candidateDate)
+            guard comps.weekday == weekday else { continue }
+            comps.hour = hour
+            comps.minute = minute
+            comps.second = 0
+            if let fireDate = calendar.date(from: comps) {
+                let fireMillis = Int64((fireDate.timeIntervalSince1970 * 1000.0).rounded())
+                if fireMillis > afterMillis {
+                    return fireMillis
+                }
+            }
+        }
+        return nil
     }
 
     private func shiftedClockComponents(
@@ -456,19 +620,25 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
         triggerMillis: Int64,
         tag: String,
         followUpIndex: Int,
+        slot: DailyAlarmTime?,
         calendar: Calendar
     ) -> UNNotificationRequest {
         let fireDate = Date(timeIntervalSince1970: Double(triggerMillis) / 1000.0)
         let comps = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: fireDate)
         let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
-        let content = buildContent(for: alarm, followUpIndex: followUpIndex)
+        let content = buildContent(for: alarm, followUpIndex: followUpIndex, slot: slot)
         let id = Self.notificationIdentifier(alarmId: alarm.id, tag: tag)
         return UNNotificationRequest(identifier: id, content: content, trigger: trigger)
     }
 
-    private func buildContent(for alarm: AlarmItem, followUpIndex: Int) -> UNMutableNotificationContent {
+    private func buildContent(
+        for alarm: AlarmItem,
+        followUpIndex: Int,
+        slot: DailyAlarmTime?
+    ) -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
-        content.title = alarm.label.isEmpty ? "منبه القرآن الكريم" : alarm.label
+        let resolvedTitle = alarm.displayLabel(for: slot)
+        content.title = resolvedTitle
         content.body = followUpIndex == 0
             ? "حان موعد الورد القرآني: \(AlarmUiFormatters.formatWirdCardSummary(alarm))"
             : "تذكير بإكمال الورد القرآني: \(AlarmUiFormatters.formatWirdCardSummary(alarm))"
@@ -478,7 +648,7 @@ public final class IOSAlarmSchedulerImpl: AlarmScheduler {
 
         var info: [String: Any] = [
             "alarmId": alarm.id,
-            "alarmLabel": alarm.label,
+            "alarmLabel": resolvedTitle,
             "startPage": alarm.startPage,
             "pageCount": alarm.pageCount,
             "volumeLevel": alarm.volumeLevel,

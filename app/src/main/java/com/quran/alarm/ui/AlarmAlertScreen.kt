@@ -222,7 +222,7 @@ fun AlarmAlertScreen(
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text("تأجيل 5 دقائق والخروج الآمن", color = Color(0xFFFBBF24))
+                                    Text("تأجيل 5 دقائق", color = Color(0xFFFBBF24))
                                 }
                             }
                         }
@@ -271,7 +271,7 @@ fun AlarmAlertScreen(
                                     .height(50.dp)
                             ) {
                                 Text(
-                                    text = "تأجيل 5 دقائق والخروج الآمن",
+                                    text = "تأجيل 5 دقائق",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 14.sp,
                                     color = Color(0xFFFBBF24)
@@ -299,7 +299,7 @@ fun AlarmAlertScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "إتمام الورد المبارك والخروج",
+                                    text = "أتممت الورد",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 15.sp,
                                     color = QuranColors.CtaText
@@ -576,7 +576,7 @@ private fun RingingStageContent(
                 )
             ) {
                 Text(
-                    text = "📖 بدء قراءة الورد",
+                    text = "بدء قراءة الورد",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = QuranColors.CtaText

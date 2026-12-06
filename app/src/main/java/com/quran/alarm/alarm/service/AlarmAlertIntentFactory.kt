@@ -6,9 +6,30 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.util.Log
+import com.quran.alarm.alarm.data.storage.PersistedAlarmSession
 import com.quran.alarm.alarm.domain.model.AlarmItem
 import com.quran.alarm.alarm.domain.model.QuranStructure
 import com.quran.alarm.ui.AlarmAlertActivity
+
+/**
+ * Converts a persisted active session snapshot into an [AlarmAlertPayload].
+ */
+fun PersistedAlarmSession.toAlertPayload(): AlarmAlertPayload = AlarmAlertPayload(
+    alarmId = alarmId,
+    label = label,
+    targetPage = startPage,
+    startPage = startPage,
+    pageCount = pageCount,
+    volumeLevel = volumeLevel,
+    isVibrate = isVibrate,
+    soundUri = soundUri,
+    isSnoozeTrigger = false,
+    isSnoozeEnabled = true,
+    isFreshTrigger = false,
+    wirdSurahNumber = wirdSurahNumber,
+    startAyah = startAyah,
+    dailyAyahCount = dailyAyahCount
+)
 
 /**
  * Parsed, sanitized payload extracted from an alarm trigger, service, or alert activity Intent.
@@ -212,10 +233,16 @@ object AlarmAlertIntentFactory {
         alertIntent: Intent,
         pendingIntentRequestCode: Int
     ) {
-        try {
+        // On Android 10–15, ActivityTaskManagerService silently drops background startActivity()
+        // calls (e.g. during the 5s STOP_APP_SWITCHES window after Home presses) without throwing.
+        // Always attempt both direct launch and PendingIntent BAL-allowed launch when needed.
+        runCatching {
             context.startActivity(alertIntent)
-        } catch (t: Throwable) {
-            Log.w("AlarmAlertIntentFactory", "Direct activity launch failed, trying PendingIntent BAL: ${t.message}")
+        }.onFailure { t ->
+            Log.w("AlarmAlertIntentFactory", "Direct activity launch failed: ${t.message}")
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             runCatching {
                 val pi = PendingIntent.getActivity(
                     context,
@@ -233,6 +260,8 @@ object AlarmAlertIntentFactory {
                 } else {
                     pi.send()
                 }
+            }.onFailure { t ->
+                Log.w("AlarmAlertIntentFactory", "PendingIntent BAL launch failed: ${t.message}")
             }
         }
     }

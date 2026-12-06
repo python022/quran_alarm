@@ -32,7 +32,7 @@ enum class OemFamily(
     ),
     HUAWEI(
         displayNameArabic = "Huawei / Honor (EMUI / HarmonyOS)",
-        guidanceArabic = "انتقل إلى تشغيل التطبيقات (App Launch) وقم بإدارته يدوياً مع تفعيل التشغيل التلقائي والتشغيل في الخلفية.",
+        guidanceArabic = "افتح «تشغيل التطبيقات» (App Launch)، واختر الإدارة اليدوية مع تفعيل التشغيل التلقائي والعمل في الخلفية.",
         supportsAutoStartSettings = true
     ),
     OPPO_REALME(
@@ -47,7 +47,7 @@ enum class OemFamily(
     ),
     GENERIC(
         displayNameArabic = "أندرويد القياسي",
-        guidanceArabic = "استثنِ التطبيق من تحسين البطارية لضمان استيقاظ المنبه في موعده.",
+        guidanceArabic = "استثنِ التطبيق من تحسين البطارية ليرن المنبه في موعده.",
         supportsAutoStartSettings = false
     )
 }

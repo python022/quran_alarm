@@ -20,7 +20,7 @@ final class QuranAlarmUITests: XCTestCase {
         XCTAssertTrue(addFab.waitForExistence(timeout: 5))
         addFab.tap()
 
-        XCTAssertTrue(app.staticTexts["ضبط منبه الورد القرآني"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["منبه جديد"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["section_sound"].exists)
         XCTAssertTrue(app.buttons["section_repeat"].exists)
         XCTAssertTrue(app.buttons["section_label"].exists)
@@ -56,7 +56,7 @@ final class QuranAlarmUITests: XCTestCase {
         XCTAssertTrue(saveBtn.waitForExistence(timeout: 5))
         saveBtn.tap()
 
-        XCTAssertTrue(app.staticTexts["تأكيد حجم الورد قبل الحفظ"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["تأكيد حجم الورد"].waitForExistence(timeout: 5))
         app.buttons["confirm_save_wird_button"].tap()
 
         // Verify single alarm card rendered cleanly
@@ -68,7 +68,7 @@ final class QuranAlarmUITests: XCTestCase {
         XCTAssertTrue(cardSummary.waitForExistence(timeout: 5))
         cardSummary.tap()
 
-        XCTAssertTrue(app.staticTexts["تعديل منبه الورد القرآني"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["تعديل المنبه"].waitForExistence(timeout: 5))
 
         // Scroll to delete button and confirm deletion
         let deleteBtn = app.buttons["delete_alarm_button"]

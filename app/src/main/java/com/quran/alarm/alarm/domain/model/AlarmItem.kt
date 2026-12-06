@@ -20,6 +20,66 @@ import java.util.Calendar
  * @property soundTitle Optional human-readable title of the selected sound (preset name or filename).
  * @property explicitTriggerMillis Optional explicit epoch timestamp (used for quick tests, snooze, or exact triggers).
  */
+data class DailyAlarmTime(
+    val hour: Int,
+    val minute: Int,
+    val isEnabled: Boolean = true,
+    val label: String? = null
+) {
+    companion object {
+        const val MAX_SLOT_LABEL_LENGTH = 30
+    }
+
+    init {
+        require(hour in 0..23) { "Hour must be between 0 and 23" }
+        require(minute in 0..59) { "Minute must be between 0 and 59" }
+    }
+
+    val minutesOfDay: Int
+        get() = hour * 60 + minute
+
+    fun sanitized(): DailyAlarmTime {
+        val cleanLabel = label?.trim()?.take(MAX_SLOT_LABEL_LENGTH)?.takeIf { it.isNotEmpty() }
+        return DailyAlarmTime(
+            hour = hour.coerceIn(0, 23),
+            minute = minute.coerceIn(0, 59),
+            isEnabled = isEnabled,
+            label = cleanLabel
+        )
+    }
+}
+
+enum class DailySchedulePreset(
+    val titleArabic: String,
+    val slots: List<DailyAlarmTime>
+) {
+    FIVE_PRAYERS(
+        titleArabic = "مع الصلوات الخمس",
+        slots = listOf(
+            DailyAlarmTime(5, 0, true, "الفجر"),
+            DailyAlarmTime(12, 15, true, "الظهر"),
+            DailyAlarmTime(15, 30, true, "العصر"),
+            DailyAlarmTime(18, 0, true, "المغرب"),
+            DailyAlarmTime(19, 30, true, "العشاء")
+        )
+    ),
+    MORNING_EVENING(
+        titleArabic = "صباحاً ومساءً",
+        slots = listOf(
+            DailyAlarmTime(6, 0, true, "الصباح"),
+            DailyAlarmTime(20, 0, true, "المساء")
+        )
+    ),
+    THREE_PERIODS(
+        titleArabic = "3 مواقيت يومياً",
+        slots = listOf(
+            DailyAlarmTime(7, 0, true, "الصباح"),
+            DailyAlarmTime(14, 0, true, "الظهيرة"),
+            DailyAlarmTime(21, 0, true, "المساء")
+        )
+    )
+}
+
 data class AlarmItem(
     val id: Int,
     val hour: Int,
@@ -39,10 +99,27 @@ data class AlarmItem(
     val soundTitle: String? = null,
     val wirdSurahNumber: Int? = null,
     val startAyah: Int? = null,
-    val dailyAyahCount: Int? = null
+    val dailyAyahCount: Int? = null,
+    val dailyTimes: List<DailyAlarmTime> = emptyList()
 ) {
     companion object {
         const val MAX_LABEL_LENGTH = 100
+        const val MAX_DAILY_TIMES = 12
+
+        fun normalizeDailyTimes(slots: List<DailyAlarmTime>): List<DailyAlarmTime> {
+            if (slots.isEmpty()) return emptyList()
+            val byMinute = linkedMapOf<Int, DailyAlarmTime>()
+            for (raw in slots.sortedBy { it.minutesOfDay }) {
+                val clean = raw.sanitized()
+                val existing = byMinute[clean.minutesOfDay]
+                if (existing == null || (!existing.isEnabled && clean.isEnabled)) {
+                    byMinute[clean.minutesOfDay] = clean
+                } else if (existing.label == null && clean.label != null) {
+                    byMinute[clean.minutesOfDay] = existing.copy(label = clean.label)
+                }
+            }
+            return byMinute.values.take(MAX_DAILY_TIMES)
+        }
     }
     init {
         require(id >= 0) { "Alarm ID must be non-negative" }
@@ -52,6 +129,7 @@ data class AlarmItem(
         require(startPage in 1..604) { "Start page must be between 1 and 604" }
         require(pageCount in 1..604) { "Page count must be between 1 and 604" }
         require(volumeLevel in 1..100) { "Volume level must be between 1 and 100" }
+        require(dailyTimes.size <= MAX_DAILY_TIMES) { "Daily times cannot exceed $MAX_DAILY_TIMES" }
         require(repeatDays.all { it in Calendar.SUNDAY..Calendar.SATURDAY }) {
             "Repeat days must contain valid Calendar day constants (SUNDAY..SATURDAY)"
         }
@@ -136,7 +214,7 @@ data class AlarmItem(
      */
     fun advanceToNextWird(): AlarmItem {
         if (!isSequential) {
-            return this
+            return copy(explicitTriggerMillis = null, snoozeTriggerMillis = null)
         }
         if (isAyahMode) {
             val surah = QuranStructure.getSurahByNumber(wirdSurahNumber!!)
@@ -161,13 +239,102 @@ data class AlarmItem(
     }
 
     /**
+     * Normalized daily time slots in chronological order.
+     * Falls back to the single `(hour, minute)` slot when [dailyTimes] is empty.
+     */
+    val effectiveDailyTimes: List<DailyAlarmTime>
+        get() = if (dailyTimes.isEmpty()) {
+            listOf(DailyAlarmTime(hour = hour, minute = minute, isEnabled = true))
+        } else {
+            normalizeDailyTimes(dailyTimes)
+        }
+
+    /**
+     * Active daily time slots used for scheduling and Khatma daily pace calculation.
+     */
+    val enabledDailyTimes: List<DailyAlarmTime>
+        get() {
+            val all = effectiveDailyTimes
+            val active = all.filter { it.isEnabled }
+            return active.ifEmpty { listOf(all.first().copy(isEnabled = true)) }
+        }
+
+    val isMultiTimeGroup: Boolean
+        get() = effectiveDailyTimes.size > 1
+
+    val activeDailySessionsCount: Int
+        get() = enabledDailyTimes.size.coerceAtLeast(1)
+
+    fun getNextScheduledSlot(fromMillis: Long = System.currentTimeMillis()): DailyAlarmTime {
+        val slots = enabledDailyTimes
+        if (slots.size == 1) return slots.first()
+        val triggerMillis = copy(explicitTriggerMillis = null, snoozeTriggerMillis = null)
+            .getNextTriggerMillis(fromMillis)
+        val cal = Calendar.getInstance().apply { timeInMillis = triggerMillis }
+        val h = cal.get(Calendar.HOUR_OF_DAY)
+        val m = cal.get(Calendar.MINUTE)
+        return slots.firstOrNull { it.hour == h && it.minute == m } ?: slots.first()
+    }
+
+    fun displayLabelForTrigger(fromMillis: Long = System.currentTimeMillis()): String {
+        val slotLabel = getNextScheduledSlot(fromMillis).label?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return label
+        return formatWithSlotLabel(slotLabel)
+    }
+
+    fun displayLabelMatchingTime(timeMillis: Long): String {
+        val slots = enabledDailyTimes
+        if (slots.size <= 1) {
+            val singleLabel = slots.firstOrNull()?.label?.trim()?.takeIf { it.isNotEmpty() } ?: return label
+            return formatWithSlotLabel(singleLabel)
+        }
+        val cal = Calendar.getInstance().apply { this.timeInMillis = timeMillis }
+        val nowMinutes = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        val matched = slots.minByOrNull { slot ->
+            val diff = kotlin.math.abs(slot.minutesOfDay - nowMinutes)
+            minOf(diff, 1440 - diff)
+        }?.takeIf { slot ->
+            val diff = kotlin.math.abs(slot.minutesOfDay - nowMinutes)
+            minOf(diff, 1440 - diff) <= 2
+        }
+        val slotLabel = matched?.label?.trim()?.takeIf { it.isNotEmpty() } ?: return label
+        return formatWithSlotLabel(slotLabel)
+    }
+
+    private fun formatWithSlotLabel(slotLabel: String): String {
+        return if (label.contains(slotLabel)) {
+            label
+        } else {
+            "$label • $slotLabel".take(MAX_LABEL_LENGTH)
+        }
+    }
+
+    fun getNextSameDayOneShotTriggerMillis(afterMillis: Long): Long? {
+        if (repeatDays.isNotEmpty()) return null
+        val slots = enabledDailyTimes
+        if (slots.size <= 1) return null
+        val ref = Calendar.getInstance().apply { timeInMillis = afterMillis }
+        for (slot in slots) {
+            val candidate = (ref.clone() as Calendar).apply {
+                applySlotTime(this, slot.hour, slot.minute)
+            }
+            if (candidate.timeInMillis > afterMillis) {
+                return candidate.timeInMillis
+            }
+        }
+        return null
+    }
+
+    /**
      * Checks whether a one-shot alarm's scheduled time has already elapsed as of [nowMillis].
      * Returns false when [explicitTriggerMillis] is null so overnight one-shot alarms are not
      * falsely treated as expired across midnight.
      */
     fun isOneShotExpired(nowMillis: Long = System.currentTimeMillis()): Boolean {
         if (repeatDays.isNotEmpty()) return false
-        return explicitTriggerMillis != null && explicitTriggerMillis <= nowMillis
+        if (explicitTriggerMillis == null) return false
+        if (explicitTriggerMillis > nowMillis) return false
+        return getNextSameDayOneShotTriggerMillis(nowMillis) == null
     }
 
     /**
@@ -195,44 +362,59 @@ data class AlarmItem(
             return explicitTriggerMillis
         }
 
+        val slots = enabledDailyTimes
         val now = Calendar.getInstance().apply { this.timeInMillis = fromMillis }
-        val target = Calendar.getInstance().apply {
-            this.timeInMillis = fromMillis
-            set(Calendar.HOUR_OF_DAY, hour)
-            set(Calendar.MINUTE, minute)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
 
         if (repeatDays.isEmpty()) {
-            if (!target.after(now)) {
-                target.add(Calendar.DAY_OF_YEAR, 1)
-                applyTimeOfDay(target)
+            for (dayOffset in 0..1) {
+                for (slot in slots) {
+                    val candidate = Calendar.getInstance().apply {
+                        this.timeInMillis = fromMillis
+                        add(Calendar.DAY_OF_YEAR, dayOffset)
+                        applySlotTime(this, slot.hour, slot.minute)
+                    }
+                    if (candidate.after(now)) {
+                        return candidate.timeInMillis
+                    }
+                }
             }
-            return target.timeInMillis
+            val firstSlot = slots.first()
+            return Calendar.getInstance().apply {
+                this.timeInMillis = fromMillis
+                add(Calendar.DAY_OF_YEAR, 1)
+                applySlotTime(this, firstSlot.hour, firstSlot.minute)
+            }.timeInMillis
         }
 
         for (dayOffset in 0..7) {
-            val candidate = (target.clone() as Calendar).apply {
+            val baseDay = Calendar.getInstance().apply {
+                this.timeInMillis = fromMillis
                 add(Calendar.DAY_OF_YEAR, dayOffset)
-                applyTimeOfDay(this)
             }
-            val dayOfWeek = candidate.get(Calendar.DAY_OF_WEEK)
+            val dayOfWeek = baseDay.get(Calendar.DAY_OF_WEEK)
             if (repeatDays.contains(dayOfWeek)) {
-                if (candidate.after(now)) {
-                    return candidate.timeInMillis
+                for (slot in slots) {
+                    val candidate = (baseDay.clone() as Calendar).apply {
+                        applySlotTime(this, slot.hour, slot.minute)
+                    }
+                    if (candidate.after(now)) {
+                        return candidate.timeInMillis
+                    }
                 }
             }
         }
 
-        target.add(Calendar.DAY_OF_YEAR, 7)
-        applyTimeOfDay(target)
-        return target.timeInMillis
+        val firstSlot = slots.first()
+        return Calendar.getInstance().apply {
+            this.timeInMillis = fromMillis
+            add(Calendar.DAY_OF_YEAR, 7)
+            applySlotTime(this, firstSlot.hour, firstSlot.minute)
+        }.timeInMillis
     }
 
-    private fun applyTimeOfDay(cal: Calendar) {
-        cal.set(Calendar.HOUR_OF_DAY, hour)
-        cal.set(Calendar.MINUTE, minute)
+    private fun applySlotTime(cal: Calendar, slotHour: Int, slotMinute: Int) {
+        cal.set(Calendar.HOUR_OF_DAY, slotHour)
+        cal.set(Calendar.MINUTE, slotMinute)
         cal.set(Calendar.SECOND, 0)
         cal.set(Calendar.MILLISECOND, 0)
     }

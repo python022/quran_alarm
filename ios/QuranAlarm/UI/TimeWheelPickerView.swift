@@ -20,11 +20,11 @@ public struct ModernIslamicTimePickerCard: View {
     public var body: some View {
         let hour24 = AlarmUiFormatters.toHour24(hour12: hour12, isAm: isAm)
         let timeBadge: String = {
-            if (0...2).contains(hour24) || hour24 >= 22 { return "🌙 ثلث الليل الآخر (قيام الليل)" }
-            if (3...6).contains(hour24) { return "🌅 وقت السحر وصلاة الفجر" }
-            if (7...11).contains(hour24) { return "☀️ صباحاً" }
-            if (12...16).contains(hour24) { return "☀️ ظهراً ومساءً" }
-            return "🌆 مساءً"
+            if (0...2).contains(hour24) || hour24 >= 22 { return "ليلاً (قيام الليل)" }
+            if (3...6).contains(hour24) { return "وقت السحر والفجر" }
+            if (7...11).contains(hour24) { return "صباحاً" }
+            if (12...16).contains(hour24) { return "ظهراً وعصراً" }
+            return "مساءً"
         }()
 
         VStack(spacing: 12) {

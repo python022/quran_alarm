@@ -175,4 +175,171 @@ final class AlarmAlertViewModelTests: XCTestCase {
         XCTAssertTrue(scheduler.cancelledIds.contains(19))
         XCTAssertFalse(repo.getAlarmById(19)?.isEnabled ?? true)
     }
+
+    func testStartReadingWirdDuringInitializeDoesNotRevertToRinging() async {
+        let suiteName = "test.alert.race.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let repo = AlarmRepositoryImpl(userDefaults: defaults)
+        let scheduler = SpyAlarmScheduler()
+        let db = AyahInfoDatabase(bundle: .main)
+        defer { db.close() }
+        let boundsRepo = AyahInfoLineBoundsRepositoryImpl(database: db)
+
+        let vm = AlarmAlertViewModel(
+            lineBoundsRepository: boundsRepo,
+            pageManager: nil,
+            alarmRepository: repo,
+            alarmScheduler: scheduler,
+            progressStore: AlarmSessionStore(userDefaults: defaults)
+        )
+
+        // Start initialize asynchronously, then immediately tap Start Reading before initialize completes
+        vm.initialize(
+            alarmId: 21,
+            alarmLabel: "الفجر",
+            rawStartPage: 1,
+            rawPageCount: 1,
+            wirdSurahNumber: 67,
+            startAyah: 1,
+            dailyAyahCount: 5
+        )
+        vm.startReadingWird()
+        XCTAssertEqual(vm.uiState.stage, .mushafReading)
+
+        await vm.awaitPendingPageLoad()
+        // Wait briefly for initializeTask to settle if still running
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(vm.uiState.stage, .mushafReading, "Stage must stay .mushafReading and never revert to .ringing")
+    }
+
+    func testNonSequentialRepeatingAlarmClearsSnoozeOnCompleteWird() async {
+        let suiteName = "test.alert.fixed.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let repo = AlarmRepositoryImpl(userDefaults: defaults)
+        let scheduler = SpyAlarmScheduler()
+        let snoozeTs = AlarmItem.currentMillis() + 300_000
+        let fixedMulk = AlarmItem(
+            id: 22,
+            hour: 22,
+            minute: 0,
+            repeatDays: [AlarmItem.sunday, AlarmItem.monday],
+            isEnabled: true,
+            startPage: 1,
+            pageCount: 1,
+            snoozeTriggerMillis: snoozeTs,
+            isSequential: false
+        )
+        repo.saveAlarm(fixedMulk)
+
+        let db = AyahInfoDatabase(bundle: .main)
+        defer { db.close() }
+        let vm = AlarmAlertViewModel(
+            lineBoundsRepository: AyahInfoLineBoundsRepositoryImpl(database: db),
+            pageManager: nil,
+            alarmRepository: repo,
+            alarmScheduler: scheduler,
+            progressStore: AlarmSessionStore(userDefaults: defaults)
+        )
+
+        await vm.initializeAndLoadSyncForTesting(alarmId: 22, alarmLabel: "الملك", rawStartPage: 1, rawPageCount: 1)
+        vm.startReadingWird()
+        for line in 3...vm.uiState.lastReadableLineOnPage {
+            vm.onLineClicked(line)
+        }
+
+        let exp = expectation(description: "fixed completeWird")
+        vm.completeWird { exp.fulfill() }
+        await fulfillment(of: [exp], timeout: 2.0)
+
+        let updated = repo.getAlarmById(22)
+        XCTAssertNotNil(updated)
+        XCTAssertEqual(updated?.startPage, 1)
+        XCTAssertNil(updated?.snoozeTriggerMillis, "Fixed repeating alarm must clear stale snooze on completion")
+        XCTAssertTrue(updated?.isEnabled ?? false)
+    }
+
+    func testPreviewModeSnoozeDoesNotPersistOrSchedule() async {
+        let suiteName = "test.alert.preview.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let repo = AlarmRepositoryImpl(userDefaults: defaults)
+        let scheduler = SpyAlarmScheduler()
+        let db = AyahInfoDatabase(bundle: .main)
+        defer { db.close() }
+        let vm = AlarmAlertViewModel(
+            lineBoundsRepository: AyahInfoLineBoundsRepositoryImpl(database: db),
+            pageManager: nil,
+            alarmRepository: repo,
+            alarmScheduler: scheduler,
+            progressStore: AlarmSessionStore(userDefaults: defaults)
+        )
+
+        await vm.initializeAndLoadSyncForTesting(
+            alarmId: AlarmSessionCoordinator.previewAlarmId,
+            alarmLabel: "معاينة",
+            rawStartPage: 1,
+            rawPageCount: 1
+        )
+        var exited = false
+        vm.emergencyExitOnError { exited = true }
+        XCTAssertTrue(exited)
+        XCTAssertTrue(repo.getAllAlarms().isEmpty)
+        XCTAssertTrue(scheduler.snoozedIds.isEmpty)
+    }
+
+    func testCustomSoundStorageResolvesContainerIndependentAndMigratedLegacyURIs() throws {
+        let tmpBase = FileManager.default.temporaryDirectory.appendingPathComponent("custom_sound_test_\(UUID().uuidString)")
+        let customDir = tmpBase.appendingPathComponent(CustomSoundStorage.customSoundsDirName, isDirectory: true)
+        try FileManager.default.createDirectory(at: customDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpBase) }
+
+        let soundFile = customDir.appendingPathComponent("alarm_sound_test123.m4a")
+        try Data([0x01, 0x02, 0x03]).write(to: soundFile)
+
+        // 1. Container-independent custom_sound:// URI
+        let resolvedStable = CustomSoundStorage.resolveSafeCustomSoundURL(
+            uriString: "custom_sound://alarm_sound_test123.m4a",
+            customSoundsDirOverride: customDir
+        )
+        XCTAssertEqual(resolvedStable?.lastPathComponent, "alarm_sound_test123.m4a")
+
+        // 2. Legacy file:// URI with a different container UUID (simulated app update)
+        let legacyOldContainerURI = "file:///var/mobile/Containers/Data/Application/OLD-UUID-1111/Library/Application%20Support/custom_sounds/alarm_sound_test123.m4a"
+        let resolvedMigrated = CustomSoundStorage.resolveSafeCustomSoundURL(
+            uriString: legacyOldContainerURI,
+            customSoundsDirOverride: customDir
+        )
+        XCTAssertEqual(resolvedMigrated?.lastPathComponent, "alarm_sound_test123.m4a")
+
+        // 3. Path traversal must be rejected
+        XCTAssertNil(
+            CustomSoundStorage.resolveSafeCustomSoundURL(
+                uriString: "custom_sound://../secret.txt",
+                customSoundsDirOverride: customDir
+            )
+        )
+    }
+
+    func testAlarmRepositoryLossyDecodePreservesValidAlarmsWhenOneEntryCorrupted() throws {
+        let suiteName = "test.repo.lossy.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let validAlarm = AlarmItem(id: 42, hour: 5, minute: 30, label: "الفجر", startPage: 10, pageCount: 2)
+        let validData = try JSONEncoder().encode(validAlarm)
+        let validJSON = String(data: validData, encoding: .utf8)!
+        let mixedJSON = "[\(validJSON), {\"id\": \"corrupted_not_an_int\"}]"
+        defaults.set(mixedJSON.data(using: .utf8), forKey: "quran_alarms_v1")
+
+        let repo = AlarmRepositoryImpl(userDefaults: defaults)
+        let loaded = repo.getAllAlarms()
+        XCTAssertEqual(loaded.count, 1)
+        XCTAssertEqual(loaded.first?.id, 42)
+        XCTAssertEqual(loaded.first?.label, "الفجر")
+    }
 }

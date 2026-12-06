@@ -1,8 +1,11 @@
 package com.quran.alarm.ui
 
+import android.app.NotificationManager
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
@@ -19,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -27,6 +31,7 @@ import com.quran.alarm.alarm.data.storage.AlarmSessionStore
 import com.quran.alarm.alarm.service.AlarmAlertIntentFactory
 import com.quran.alarm.alarm.service.AlarmAlertPayload
 import com.quran.alarm.alarm.service.AlarmForegroundService
+import com.quran.alarm.alarm.service.toAlertPayload
 import com.quran.alarm.alarm.ui.viewmodel.AlarmAlertViewModel
 import com.quran.alarm.alarm.ui.viewmodel.AlarmAlertViewModelFactory
 import com.quran.alarm.ui.theme.QuranAlarmTheme
@@ -59,6 +64,12 @@ class AlarmAlertActivity : ComponentActivity() {
     private var pageCount: Int = 5
     private var isDismissedOrSnoozed = false
     private var lastRelaunchTimestampMs: Long = 0L
+    private val relaunchHandler = Handler(Looper.getMainLooper())
+    private val deferredRelaunchRunnable = Runnable {
+        if (!isActivityVisible && shouldRelaunchToFront()) {
+            dispatchRelaunchIntent()
+        }
+    }
 
     private val viewModel: AlarmAlertViewModel by viewModels {
         AlarmAlertViewModelFactory(applicationContext)
@@ -78,6 +89,7 @@ class AlarmAlertActivity : ComponentActivity() {
             return
         }
         applyPayloadFields(payload)
+        ensureServiceLockRestoredForPersistedSession(payload.alarmId)
 
         if (savedInstanceState == null || !viewModel.isInitialized) {
             val effectiveFreshTrigger = if (savedInstanceState != null) false else payload.isFreshTrigger
@@ -177,6 +189,14 @@ class AlarmAlertActivity : ComponentActivity() {
             }
             return
         }
+        val isCollidingAlarm = alarmId >= 0 &&
+            payload.alarmId != alarmId &&
+            !isDismissedOrSnoozed &&
+            !isDismissedOrSnoozedGlobally &&
+            AlarmForegroundService.isSessionLockActive()
+        if (isCollidingAlarm) {
+            return
+        }
         val isNewOrFreshTrigger = payload.isFreshTrigger || payload.alarmId != alarmId
         if (!isNewOrFreshTrigger && (isDismissedOrSnoozed || isDismissedOrSnoozedGlobally)) {
             finish()
@@ -186,6 +206,7 @@ class AlarmAlertActivity : ComponentActivity() {
             isDismissedOrSnoozed = false
             isDismissedOrSnoozedGlobally = false
             applyPayloadFields(payload)
+            ensureServiceLockRestoredForPersistedSession(payload.alarmId)
             viewModel.initialize(
                 alarmId = payload.alarmId,
                 alarmLabel = payload.label,
@@ -207,22 +228,31 @@ class AlarmAlertActivity : ComponentActivity() {
         }
         val activeSession = AlarmSessionStore.fromContext(applicationContext).loadSession() ?: return null
         if (activeSession.alarmId < 0) return null
-        return AlarmAlertPayload(
-            alarmId = activeSession.alarmId,
-            label = activeSession.label,
-            targetPage = activeSession.startPage,
-            startPage = activeSession.startPage,
-            pageCount = activeSession.pageCount,
-            volumeLevel = activeSession.volumeLevel,
-            isVibrate = activeSession.isVibrate,
-            soundUri = activeSession.soundUri,
-            isSnoozeTrigger = false,
-            isSnoozeEnabled = true,
-            isFreshTrigger = false,
-            wirdSurahNumber = activeSession.wirdSurahNumber,
-            startAyah = activeSession.startAyah,
-            dailyAyahCount = activeSession.dailyAyahCount
-        )
+        return activeSession.toAlertPayload()
+    }
+
+    private fun ensureServiceLockRestoredForPersistedSession(targetAlarmId: Int) {
+        if (targetAlarmId < 0 || isDismissedOrSnoozed || isDismissedOrSnoozedGlobally) return
+        if (AlarmForegroundService.isSessionLockActive()) return
+        val persisted = runCatching {
+            AlarmSessionStore.fromContext(applicationContext).loadSession()
+        }.getOrNull() ?: return
+        if (!persisted.active || persisted.alarmId != targetAlarmId) return
+
+        // On Android 15+, BootReceiver cannot launch a mediaPlayback FGS from BOOT_COMPLETED for a reading session.
+        // Once the user opens AlarmAlertActivity in the foreground, re-arm the FGS and session lock immediately.
+        AlarmForegroundService.activeSessionAlarmId = persisted.alarmId
+        if (persisted.stage == AlarmSessionStore.STAGE_MUSHAF_READING) {
+            AlarmForegroundService.isReadingSessionActiveGlobally = true
+        } else {
+            AlarmForegroundService.isAlarmRingingGlobally = true
+        }
+        runCatching {
+            val restoreIntent = Intent(this, AlarmForegroundService::class.java).apply {
+                action = AlarmForegroundService.ACTION_RESTORE_SESSION
+            }
+            ContextCompat.startForegroundService(this, restoreIntent)
+        }
     }
 
     private fun applyPayloadFields(payload: AlarmAlertPayload) {
@@ -280,10 +310,7 @@ class AlarmAlertActivity : ComponentActivity() {
             KeyEvent.KEYCODE_VOLUME_DOWN,
             KeyEvent.KEYCODE_VOLUME_MUTE -> true
             KeyEvent.KEYCODE_BACK -> {
-                if (alarmId < 0 && beginHandlingAction()) {
-                    stopAlarmService()
-                    finish()
-                }
+                onBackPressedDispatcher.onBackPressed()
                 true
             }
             else -> super.onKeyDown(keyCode, event)
@@ -293,7 +320,9 @@ class AlarmAlertActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         isActivityVisible = true
+        relaunchHandler.removeCallbacks(deferredRelaunchRunnable)
         setupImmersiveStickyMode()
+        ensureServiceLockRestoredForPersistedSession(alarmId)
         if (AlarmForegroundService.isSessionLockActive() || alarmId < 0) {
             runCatching {
                 startService(
@@ -329,6 +358,7 @@ class AlarmAlertActivity : ComponentActivity() {
 
     override fun onDestroy() {
         isActivityVisible = false
+        relaunchHandler.removeCallbacks(deferredRelaunchRunnable)
         super.onDestroy()
     }
 
@@ -343,17 +373,26 @@ class AlarmAlertActivity : ComponentActivity() {
         if (isDismissedOrSnoozed || isDismissedOrSnoozedGlobally) return false
         isDismissedOrSnoozed = true
         isDismissedOrSnoozedGlobally = true
+        relaunchHandler.removeCallbacks(deferredRelaunchRunnable)
         return true
     }
 
     private fun stopAlarmService() {
+        relaunchHandler.removeCallbacks(deferredRelaunchRunnable)
         AlarmForegroundService.isAlarmRingingGlobally = false
         AlarmForegroundService.isReadingSessionActiveGlobally = false
+        AlarmForegroundService.activeSessionAlarmId = null
+        if (alarmId >= 0) {
+            runCatching { AlarmSessionStore.fromContext(applicationContext).clearSession() }
+        }
         runCatching {
-            val stopIntent = Intent(this, AlarmForegroundService::class.java).apply {
-                action = AlarmForegroundService.ACTION_STOP_ALARM
-            }
-            startService(stopIntent)
+            getSystemService(NotificationManager::class.java)
+                ?.cancel(AlarmForegroundService.NOTIFICATION_ID)
+        }
+        // Use stopService() instead of startService(ACTION_STOP_ALARM): stopService() is always
+        // allowed from background (e.g. onStop or after background I/O) on Android 8–15+.
+        runCatching {
+            stopService(Intent(this, AlarmForegroundService::class.java))
         }
     }
 
@@ -367,8 +406,17 @@ class AlarmAlertActivity : ComponentActivity() {
     private fun relaunchToFront() {
         if (!shouldRelaunchToFront()) return
         val now = SystemClock.elapsedRealtime()
-        if (now - lastRelaunchTimestampMs < 600L) return
-        lastRelaunchTimestampMs = now
+        if (now - lastRelaunchTimestampMs >= 100L) {
+            lastRelaunchTimestampMs = now
+            dispatchRelaunchIntent()
+        }
+        // Schedule follow-up relaunch checks to defeat rapid Home button spam and STOP_APP_SWITCHES windows
+        relaunchHandler.removeCallbacks(deferredRelaunchRunnable)
+        relaunchHandler.postDelayed(deferredRelaunchRunnable, 250L)
+    }
+
+    private fun dispatchRelaunchIntent() {
+        if (!shouldRelaunchToFront()) return
         val stateSnapshot = viewModel.uiState.value
         try {
             val intent = AlarmAlertIntentFactory.buildAlertIntent(
@@ -385,7 +433,11 @@ class AlarmAlertActivity : ComponentActivity() {
                 startAyah = stateSnapshot.startAyah,
                 dailyAyahCount = stateSnapshot.dailyAyahCount
             )
-            startActivity(intent)
+            AlarmAlertIntentFactory.launchActivityWithBalFallback(
+                context = this,
+                alertIntent = intent,
+                pendingIntentRequestCode = alarmId + 450_000
+            )
         } catch (t: Throwable) {
             Log.e("AlarmAlertActivity", "relaunchToFront error: ${t.message}")
         }

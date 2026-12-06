@@ -12,12 +12,85 @@ public enum AlarmValidationError: Error, Equatable {
     case invalidSurahNumber
     case invalidStartAyah
     case invalidDailyAyahCount
+    case tooManyDailyTimes
+}
+
+public struct DailyAlarmTime: Codable, Equatable, Hashable {
+    public static let maxSlotLabelLength = 30
+
+    public let hour: Int
+    public let minute: Int
+    public let isEnabled: Bool
+    public let label: String?
+
+    public init(hour: Int, minute: Int, isEnabled: Bool = true, label: String? = nil) {
+        self.hour = hour
+        self.minute = minute
+        self.isEnabled = isEnabled
+        self.label = label
+    }
+
+    public var minutesOfDay: Int {
+        hour * 60 + minute
+    }
+
+    public func sanitized() -> DailyAlarmTime {
+        let trimmed = label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let cleanLabel = trimmed.isEmpty ? nil : String(trimmed.prefix(Self.maxSlotLabelLength))
+        return DailyAlarmTime(
+            hour: min(max(hour, 0), 23),
+            minute: min(max(minute, 0), 59),
+            isEnabled: isEnabled,
+            label: cleanLabel
+        )
+    }
+}
+
+public enum DailySchedulePreset: String, CaseIterable, Identifiable {
+    case fivePrayers = "FIVE_PRAYERS"
+    case morningEvening = "MORNING_EVENING"
+    case threePeriods = "THREE_PERIODS"
+
+    public var id: String { rawValue }
+
+    public var titleArabic: String {
+        switch self {
+        case .fivePrayers: return "مع الصلوات الخمس"
+        case .morningEvening: return "صباحاً ومساءً"
+        case .threePeriods: return "3 مواقيت يومياً"
+        }
+    }
+
+    public var slots: [DailyAlarmTime] {
+        switch self {
+        case .fivePrayers:
+            return [
+                DailyAlarmTime(hour: 5, minute: 0, isEnabled: true, label: "الفجر"),
+                DailyAlarmTime(hour: 12, minute: 15, isEnabled: true, label: "الظهر"),
+                DailyAlarmTime(hour: 15, minute: 30, isEnabled: true, label: "العصر"),
+                DailyAlarmTime(hour: 18, minute: 0, isEnabled: true, label: "المغرب"),
+                DailyAlarmTime(hour: 19, minute: 30, isEnabled: true, label: "العشاء")
+            ]
+        case .morningEvening:
+            return [
+                DailyAlarmTime(hour: 6, minute: 0, isEnabled: true, label: "الصباح"),
+                DailyAlarmTime(hour: 20, minute: 0, isEnabled: true, label: "المساء")
+            ]
+        case .threePeriods:
+            return [
+                DailyAlarmTime(hour: 7, minute: 0, isEnabled: true, label: "الصباح"),
+                DailyAlarmTime(hour: 14, minute: 0, isEnabled: true, label: "الظهيرة"),
+                DailyAlarmTime(hour: 21, minute: 0, isEnabled: true, label: "المساء")
+            ]
+        }
+    }
 }
 
 /// Immutable domain model representing a Quran Alarm with customizable Wird progression and audio settings.
 /// Weekday constants match Gregorian Calendar.weekday (1 = Sunday ... 7 = Saturday) and Android Calendar constants.
 public struct AlarmItem: Codable, Identifiable, Equatable {
     public static let maxLabelLength = 100
+    public static let maxDailyTimes = 12
 
     public static let sunday = 1
     public static let monday = 2
@@ -46,6 +119,39 @@ public struct AlarmItem: Codable, Identifiable, Equatable {
     public let wirdSurahNumber: Int?
     public let startAyah: Int?
     public let dailyAyahCount: Int?
+    public let dailyTimes: [DailyAlarmTime]
+
+    private enum CodingKeys: String, CodingKey {
+        case id, hour, minute, repeatDays, isEnabled, isVibrationEnabled, label
+        case targetPage, startPage, pageCount, volumeLevel, soundUri
+        case explicitTriggerMillis, snoozeTriggerMillis, isSequential, soundTitle
+        case wirdSurahNumber, startAyah, dailyAyahCount, dailyTimes
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedTarget = try c.decode(Int.self, forKey: .targetPage)
+        self.id = try c.decode(Int.self, forKey: .id)
+        self.hour = try c.decode(Int.self, forKey: .hour)
+        self.minute = try c.decode(Int.self, forKey: .minute)
+        self.repeatDays = try c.decodeIfPresent(Set<Int>.self, forKey: .repeatDays) ?? []
+        self.isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
+        self.isVibrationEnabled = try c.decodeIfPresent(Bool.self, forKey: .isVibrationEnabled) ?? true
+        self.label = try c.decodeIfPresent(String.self, forKey: .label) ?? "ورد القرآن الكريم"
+        self.targetPage = decodedTarget
+        self.startPage = try c.decodeIfPresent(Int.self, forKey: .startPage) ?? decodedTarget
+        self.pageCount = try c.decodeIfPresent(Int.self, forKey: .pageCount) ?? 5
+        self.volumeLevel = try c.decodeIfPresent(Int.self, forKey: .volumeLevel) ?? 100
+        self.soundUri = try c.decodeIfPresent(String.self, forKey: .soundUri)
+        self.explicitTriggerMillis = try c.decodeIfPresent(Int64.self, forKey: .explicitTriggerMillis)
+        self.snoozeTriggerMillis = try c.decodeIfPresent(Int64.self, forKey: .snoozeTriggerMillis)
+        self.isSequential = try c.decodeIfPresent(Bool.self, forKey: .isSequential) ?? true
+        self.soundTitle = try c.decodeIfPresent(String.self, forKey: .soundTitle)
+        self.wirdSurahNumber = try c.decodeIfPresent(Int.self, forKey: .wirdSurahNumber)
+        self.startAyah = try c.decodeIfPresent(Int.self, forKey: .startAyah)
+        self.dailyAyahCount = try c.decodeIfPresent(Int.self, forKey: .dailyAyahCount)
+        self.dailyTimes = try c.decodeIfPresent([DailyAlarmTime].self, forKey: .dailyTimes) ?? []
+    }
 
     public init(
         id: Int,
@@ -66,7 +172,8 @@ public struct AlarmItem: Codable, Identifiable, Equatable {
         soundTitle: String? = nil,
         wirdSurahNumber: Int? = nil,
         startAyah: Int? = nil,
-        dailyAyahCount: Int? = nil
+        dailyAyahCount: Int? = nil,
+        dailyTimes: [DailyAlarmTime] = []
     ) {
         self.id = id
         self.hour = hour
@@ -87,6 +194,32 @@ public struct AlarmItem: Codable, Identifiable, Equatable {
         self.wirdSurahNumber = wirdSurahNumber
         self.startAyah = startAyah
         self.dailyAyahCount = dailyAyahCount
+        self.dailyTimes = dailyTimes
+    }
+
+    public static func normalizeDailyTimes(_ slots: [DailyAlarmTime]) -> [DailyAlarmTime] {
+        guard !slots.isEmpty else { return [] }
+        var orderedKeys: [Int] = []
+        var byMinute: [Int: DailyAlarmTime] = [:]
+        for raw in slots.sorted(by: { $0.minutesOfDay < $1.minutesOfDay }) {
+            let clean = raw.sanitized()
+            if let existing = byMinute[clean.minutesOfDay] {
+                if !existing.isEnabled && clean.isEnabled {
+                    byMinute[clean.minutesOfDay] = clean
+                } else if existing.label == nil, let lbl = clean.label {
+                    byMinute[clean.minutesOfDay] = DailyAlarmTime(
+                        hour: existing.hour,
+                        minute: existing.minute,
+                        isEnabled: existing.isEnabled,
+                        label: lbl
+                    )
+                }
+            } else {
+                orderedKeys.append(clean.minutesOfDay)
+                byMinute[clean.minutesOfDay] = clean
+            }
+        }
+        return Array(orderedKeys.prefix(maxDailyTimes)).compactMap { byMinute[$0] }
     }
 
     /// Validating factory matching Android AlarmItem init preconditions.
@@ -109,7 +242,8 @@ public struct AlarmItem: Codable, Identifiable, Equatable {
         soundTitle: String? = nil,
         wirdSurahNumber: Int? = nil,
         startAyah: Int? = nil,
-        dailyAyahCount: Int? = nil
+        dailyAyahCount: Int? = nil,
+        dailyTimes: [DailyAlarmTime] = []
     ) throws -> AlarmItem {
         let resolvedStartPage = startPage ?? targetPage
         guard id >= 0 else { throw AlarmValidationError.negativeId }
@@ -120,6 +254,11 @@ public struct AlarmItem: Codable, Identifiable, Equatable {
         guard (1...604).contains(pageCount) else { throw AlarmValidationError.invalidPageCount }
         guard (1...100).contains(volumeLevel) else { throw AlarmValidationError.invalidVolumeLevel }
         guard repeatDays.allSatisfy({ (1...7).contains($0) }) else { throw AlarmValidationError.invalidRepeatDays }
+        guard dailyTimes.count <= maxDailyTimes else { throw AlarmValidationError.tooManyDailyTimes }
+        for slot in dailyTimes {
+            guard (0...23).contains(slot.hour) else { throw AlarmValidationError.invalidHour }
+            guard (0...59).contains(slot.minute) else { throw AlarmValidationError.invalidMinute }
+        }
 
         if let surahNum = wirdSurahNumber {
             guard (1...QuranStructure.totalSurahs).contains(surahNum) else {
@@ -153,7 +292,8 @@ public struct AlarmItem: Codable, Identifiable, Equatable {
             soundTitle: soundTitle,
             wirdSurahNumber: wirdSurahNumber,
             startAyah: startAyah,
-            dailyAyahCount: dailyAyahCount
+            dailyAyahCount: dailyAyahCount,
+            dailyTimes: dailyTimes
         )
     }
 
@@ -211,6 +351,89 @@ public struct AlarmItem: Codable, Identifiable, Equatable {
         QuranStructure.computeEndPage(startPage: startPage, pageCount: pageCount)
     }
 
+    public var effectiveDailyTimes: [DailyAlarmTime] {
+        if dailyTimes.isEmpty {
+            return [DailyAlarmTime(hour: hour, minute: minute, isEnabled: true)]
+        }
+        return Self.normalizeDailyTimes(dailyTimes)
+    }
+
+    public var enabledDailyTimes: [DailyAlarmTime] {
+        let all = effectiveDailyTimes
+        let active = all.filter(\.isEnabled)
+        if active.isEmpty, let first = all.first {
+            return [DailyAlarmTime(hour: first.hour, minute: first.minute, isEnabled: true, label: first.label)]
+        }
+        return active
+    }
+
+    public var isMultiTimeGroup: Bool {
+        effectiveDailyTimes.count > 1
+    }
+
+    public var activeDailySessionsCount: Int {
+        max(enabledDailyTimes.count, 1)
+    }
+
+    public func getNextScheduledSlot(fromMillis: Int64 = AlarmItem.currentMillis()) -> DailyAlarmTime {
+        let slots = enabledDailyTimes
+        if slots.count == 1 { return slots[0] }
+        let trigger = copyWith(explicitTriggerMillis: .some(nil), snoozeTriggerMillis: .some(nil))
+            .getNextTriggerMillis(fromMillis: fromMillis)
+        let cal = Self.gregorianCalendar()
+        let comps = cal.dateComponents([.hour, .minute], from: Date(timeIntervalSince1970: Double(trigger) / 1000.0))
+        let h = comps.hour ?? slots[0].hour
+        let m = comps.minute ?? slots[0].minute
+        return slots.first(where: { $0.hour == h && $0.minute == m }) ?? slots[0]
+    }
+
+    public func displayLabel(for slot: DailyAlarmTime?) -> String {
+        let base = label.isEmpty ? "منبه القرآن الكريم" : label
+        guard let rawSlotLabel = slot?.label?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawSlotLabel.isEmpty else {
+            return base
+        }
+        if base.contains(rawSlotLabel) {
+            return base
+        }
+        return String("\(base) • \(rawSlotLabel)".prefix(Self.maxLabelLength))
+    }
+
+    public func displayLabelMatchingTime(_ timeMillis: Int64) -> String {
+        let slots = enabledDailyTimes
+        if slots.count <= 1 {
+            return displayLabel(for: slots.first)
+        }
+        let cal = Self.gregorianCalendar()
+        let comps = cal.dateComponents([.hour, .minute], from: Date(timeIntervalSince1970: Double(timeMillis) / 1000.0))
+        let nowMinutes = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+        let matched = slots.min(by: { a, b in
+            let da = abs(a.minutesOfDay - nowMinutes)
+            let db = abs(b.minutesOfDay - nowMinutes)
+            return min(da, 1440 - da) < min(db, 1440 - db)
+        }).flatMap { slot -> DailyAlarmTime? in
+            let diff = abs(slot.minutesOfDay - nowMinutes)
+            return min(diff, 1440 - diff) <= 2 ? slot : nil
+        }
+        return displayLabel(for: matched)
+    }
+
+    public func getNextSameDayOneShotTriggerMillis(afterMillis: Int64) -> Int64? {
+        guard repeatDays.isEmpty else { return nil }
+        let slots = enabledDailyTimes
+        guard slots.count > 1 else { return nil }
+        let cal = Self.gregorianCalendar()
+        let refDate = Date(timeIntervalSince1970: Double(afterMillis) / 1000.0)
+        for slot in slots {
+            let candidate = applySlotTime(to: refDate, hour: slot.hour, minute: slot.minute, calendar: cal)
+            let candidateMillis = Int64((candidate.timeIntervalSince1970 * 1000.0).rounded())
+            if candidateMillis > afterMillis {
+                return candidateMillis
+            }
+        }
+        return nil
+    }
+
     /// Returns a bounds-clamped copy suitable for safe persistence and scheduling.
     public func sanitized() -> AlarmItem {
         let safeSurah = wirdSurahNumber.map { min(max($0, 1), QuranStructure.totalSurahs) }
@@ -219,10 +442,12 @@ public struct AlarmItem: Codable, Identifiable, Equatable {
         let safeLabel = String((trimmedLabel.isEmpty ? "ورد القرآن الكريم" : trimmedLabel).prefix(Self.maxLabelLength))
         let safeTargetPage = min(max(targetPage, 1), QuranStructure.totalPages)
         let safeStartPage = min(max(startPage, 1), QuranStructure.totalPages)
+        let normalizedSlots = Self.normalizeDailyTimes(dailyTimes)
+        let primarySlot = normalizedSlots.first(where: \.isEnabled) ?? normalizedSlots.first
         return AlarmItem(
             id: max(id, 0),
-            hour: min(max(hour, 0), 23),
-            minute: min(max(minute, 0), 59),
+            hour: min(max(primarySlot?.hour ?? hour, 0), 23),
+            minute: min(max(primarySlot?.minute ?? minute, 0), 59),
             repeatDays: Set(repeatDays.filter { (1...7).contains($0) }),
             isEnabled: isEnabled,
             isVibrationEnabled: isVibrationEnabled,
@@ -238,7 +463,8 @@ public struct AlarmItem: Codable, Identifiable, Equatable {
             soundTitle: soundTitle,
             wirdSurahNumber: safeSurah,
             startAyah: maxAyahs.flatMap { maxA in startAyah.map { min(max($0, 1), maxA) } },
-            dailyAyahCount: maxAyahs.flatMap { maxA in dailyAyahCount.map { min(max($0, 1), maxA) } }
+            dailyAyahCount: maxAyahs.flatMap { maxA in dailyAyahCount.map { min(max($0, 1), maxA) } },
+            dailyTimes: normalizedSlots
         )
     }
 
@@ -261,7 +487,8 @@ public struct AlarmItem: Codable, Identifiable, Equatable {
         soundTitle: String?? = nil,
         wirdSurahNumber: Int?? = nil,
         startAyah: Int?? = nil,
-        dailyAyahCount: Int?? = nil
+        dailyAyahCount: Int?? = nil,
+        dailyTimes: [DailyAlarmTime]? = nil
     ) -> AlarmItem {
         AlarmItem(
             id: id ?? self.id,
@@ -282,12 +509,18 @@ public struct AlarmItem: Codable, Identifiable, Equatable {
             soundTitle: soundTitle ?? self.soundTitle,
             wirdSurahNumber: wirdSurahNumber ?? self.wirdSurahNumber,
             startAyah: startAyah ?? self.startAyah,
-            dailyAyahCount: dailyAyahCount ?? self.dailyAyahCount
+            dailyAyahCount: dailyAyahCount ?? self.dailyAyahCount,
+            dailyTimes: dailyTimes ?? self.dailyTimes
         )
     }
 
     public func advanceToNextWird() -> AlarmItem {
-        guard isSequential else { return self }
+        guard isSequential else {
+            return copyWith(
+                explicitTriggerMillis: .some(nil),
+                snoozeTriggerMillis: .some(nil)
+            )
+        }
 
         if isAyahMode, let surahNum = wirdSurahNumber {
             let surah = QuranStructure.getSurahByNumber(surahNum)
@@ -314,10 +547,9 @@ public struct AlarmItem: Codable, Identifiable, Equatable {
 
     public func isOneShotExpired(nowMillis: Int64 = AlarmItem.currentMillis()) -> Bool {
         guard repeatDays.isEmpty else { return false }
-        if let explicit = explicitTriggerMillis {
-            return explicit <= nowMillis
-        }
-        return false
+        guard let explicit = explicitTriggerMillis else { return false }
+        if explicit > nowMillis { return false }
+        return getNextSameDayOneShotTriggerMillis(afterMillis: nowMillis) == nil
     }
 
     public func getEffectiveNextTriggerMillis(fromMillis: Int64 = AlarmItem.currentMillis()) -> Int64 {
@@ -337,47 +569,52 @@ public struct AlarmItem: Codable, Identifiable, Equatable {
             return explicit
         }
 
+        let slots = enabledDailyTimes
         let cal = Self.gregorianCalendar()
         let nowDate = Date(timeIntervalSince1970: Double(fromMillis) / 1000.0)
-        var baseComps = cal.dateComponents([.year, .month, .day], from: nowDate)
-        baseComps.hour = hour
-        baseComps.minute = minute
-        baseComps.second = 0
-        baseComps.nanosecond = 0
-
-        let todayTargetDate = cal.date(from: baseComps) ?? nowDate
 
         if repeatDays.isEmpty {
-            var target = todayTargetDate
-            if Int64((target.timeIntervalSince1970 * 1000.0).rounded()) <= fromMillis {
-                let tomorrow = cal.date(byAdding: .day, value: 1, to: todayTargetDate) ?? todayTargetDate.addingTimeInterval(86_400)
-                target = applyTimeOfDay(to: tomorrow, calendar: cal)
-            }
-            return Int64((target.timeIntervalSince1970 * 1000.0).rounded())
-        }
-
-        for dayOffset in 0...7 {
-            if let shifted = cal.date(byAdding: .day, value: dayOffset, to: todayTargetDate) {
-                let candidate = applyTimeOfDay(to: shifted, calendar: cal)
-                let weekday = cal.component(.weekday, from: candidate)
-                if repeatDays.contains(weekday) {
+            for dayOffset in 0...1 {
+                guard let shiftedDay = cal.date(byAdding: .day, value: dayOffset, to: nowDate) else { continue }
+                for slot in slots {
+                    let candidate = applySlotTime(to: shiftedDay, hour: slot.hour, minute: slot.minute, calendar: cal)
                     let candidateMillis = Int64((candidate.timeIntervalSince1970 * 1000.0).rounded())
                     if candidateMillis > fromMillis {
                         return candidateMillis
                     }
                 }
             }
+            let firstSlot = slots[0]
+            let tomorrow = cal.date(byAdding: .day, value: 1, to: nowDate) ?? nowDate.addingTimeInterval(86_400)
+            let adjusted = applySlotTime(to: tomorrow, hour: firstSlot.hour, minute: firstSlot.minute, calendar: cal)
+            return Int64((adjusted.timeIntervalSince1970 * 1000.0).rounded())
         }
 
-        let fallback = cal.date(byAdding: .day, value: 7, to: todayTargetDate) ?? todayTargetDate.addingTimeInterval(7 * 86_400)
-        let adjustedFallback = applyTimeOfDay(to: fallback, calendar: cal)
+        for dayOffset in 0...7 {
+            if let shiftedDay = cal.date(byAdding: .day, value: dayOffset, to: nowDate) {
+                let weekday = cal.component(.weekday, from: shiftedDay)
+                if repeatDays.contains(weekday) {
+                    for slot in slots {
+                        let candidate = applySlotTime(to: shiftedDay, hour: slot.hour, minute: slot.minute, calendar: cal)
+                        let candidateMillis = Int64((candidate.timeIntervalSince1970 * 1000.0).rounded())
+                        if candidateMillis > fromMillis {
+                            return candidateMillis
+                        }
+                    }
+                }
+            }
+        }
+
+        let firstSlot = slots[0]
+        let fallback = cal.date(byAdding: .day, value: 7, to: nowDate) ?? nowDate.addingTimeInterval(7 * 86_400)
+        let adjustedFallback = applySlotTime(to: fallback, hour: firstSlot.hour, minute: firstSlot.minute, calendar: cal)
         return Int64((adjustedFallback.timeIntervalSince1970 * 1000.0).rounded())
     }
 
-    private func applyTimeOfDay(to date: Date, calendar: Calendar) -> Date {
+    private func applySlotTime(to date: Date, hour slotHour: Int, minute slotMinute: Int, calendar: Calendar) -> Date {
         var comps = calendar.dateComponents([.year, .month, .day], from: date)
-        comps.hour = hour
-        comps.minute = minute
+        comps.hour = slotHour
+        comps.minute = slotMinute
         comps.second = 0
         comps.nanosecond = 0
         return calendar.date(from: comps) ?? date

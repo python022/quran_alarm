@@ -95,14 +95,22 @@ public final class AlarmRepositoryImpl: AlarmRepository {
         userDefaults.removeObject(forKey: storageKey)
     }
 
+    private struct LossyAlarmItem: Decodable {
+        let value: AlarmItem?
+
+        init(from decoder: Decoder) {
+            self.value = try? AlarmItem(from: decoder)
+        }
+    }
+
     private func readAllUnlocked() -> [AlarmItem] {
         guard let data = userDefaults.data(forKey: storageKey) else { return [] }
-        guard let decoded = try? JSONDecoder().decode([AlarmItem].self, from: data) else {
+        guard let decoded = try? JSONDecoder().decode([LossyAlarmItem].self, from: data) else {
             return []
         }
         var seen = Set<Int>()
-        return decoded.compactMap { item in
-            guard seen.insert(item.id).inserted else { return nil }
+        return decoded.compactMap { wrapper in
+            guard let item = wrapper.value, seen.insert(item.id).inserted else { return nil }
             return item.sanitized()
         }
     }

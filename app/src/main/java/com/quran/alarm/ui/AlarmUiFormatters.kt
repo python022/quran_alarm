@@ -2,6 +2,7 @@ package com.quran.alarm.ui
 
 import com.quran.alarm.alarm.domain.model.AlarmItem
 import com.quran.alarm.alarm.domain.model.AlarmSoundPresets
+import com.quran.alarm.alarm.domain.model.DailyAlarmTime
 import com.quran.alarm.alarm.domain.model.QuranStructure
 import java.util.Calendar
 import java.util.Locale
@@ -117,6 +118,21 @@ object AlarmUiFormatters {
             ayahs in 3..10 -> "$ayahs آيات"
             else -> "$ayahs آية"
         }
+    }
+
+    fun formatDailySessionsCount(count: Int): String {
+        return when {
+            count <= 1 -> "وقت واحد يومياً"
+            count == 2 -> "مرتان يومياً"
+            count in 3..10 -> "$count مواقيت يومياً"
+            else -> "$count وقتاً يومياً"
+        }
+    }
+
+    fun formatDailySlotChip(slot: DailyAlarmTime): String {
+        val timeText = formatTime12Hour(slot.hour, slot.minute)
+        val lbl = slot.label?.trim()?.takeIf { it.isNotEmpty() }
+        return if (lbl != null) "$lbl $timeText" else timeText
     }
 
     fun formatEstimatedReadingTime(

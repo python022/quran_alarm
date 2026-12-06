@@ -45,7 +45,7 @@ fun OemSetupWizardDialog(
         title = {
             Column {
                 Text(
-                    text = "معالج موثوقية المنبه",
+                    text = "إعدادات عمل المنبه",
                     color = QuranColors.TextPrimary,
                     fontWeight = FontWeight.Bold,
                     fontSize = 18.sp
@@ -79,7 +79,7 @@ fun OemSetupWizardDialog(
                 }
 
                 Text(
-                    text = "قسم أساسي (مطلوب لعمل المنبه الصارم)",
+                    text = "الأذونات الأساسية",
                     color = QuranColors.ActivePillText,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold
@@ -100,7 +100,7 @@ fun OemSetupWizardDialog(
                 )
 
                 ReadinessStepRow(
-                    title = "وضع الإلزام (الظهور فوق التطبيقات)",
+                    title = "الظهور فوق التطبيقات",
                     isGranted = status.isOverlayGranted,
                     actionLabel = "فتح الإعدادات",
                     onAction = { OemDeviceHelper.openOverlaySettings(context) }
@@ -109,7 +109,7 @@ fun OemSetupWizardDialog(
                 Spacer(modifier = Modifier.height(4.dp))
 
                 Text(
-                    text = "قسم تحسين الأداء (اختياري)",
+                    text = "إعدادات إضافية (اختيارية)",
                     color = QuranColors.TextSecondary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold
@@ -140,7 +140,7 @@ fun OemSetupWizardDialog(
                         border = BorderStroke(1.dp, QuranColors.BorderSubtle),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = QuranColors.ActivePillText)
                     ) {
-                        Text("فتح إعدادات التشغيل التلقائي للشركة المصنعة", fontSize = 12.sp)
+                        Text("فتح إعدادات التشغيل التلقائي", fontSize = 12.sp)
                     }
                 }
             }

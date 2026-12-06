@@ -34,6 +34,7 @@ public struct IOSDeviceReadinessStatus: Equatable {
 
 public enum IOSDeviceReadinessHelper {
     public static func fetchReadinessStatus() async -> IOSDeviceReadinessStatus {
+        #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-UITestMode") {
             return IOSDeviceReadinessStatus(
                 isNotificationsAuthorized: true,
@@ -44,6 +45,7 @@ public enum IOSDeviceReadinessHelper {
                 authorizationDetermined: true
             )
         }
+        #endif
 
         let outputVolumeLow = AVAudioSession.sharedInstance().outputVolume < 0.2
 

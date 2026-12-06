@@ -86,18 +86,18 @@ class AlarmViewModel(
     fun saveAlarm(alarm: AlarmItem) {
         viewModelScope.launch {
             val isEdit = _uiState.value.editingAlarm != null
-            val finalAlarm = if (alarm.repeatDays.isEmpty() && alarm.isEnabled && alarm.explicitTriggerMillis == null) {
-                alarm.copy(explicitTriggerMillis = alarm.getNextTriggerMillis())
+            val clearedSnooze = alarm.copy(snoozeTriggerMillis = null)
+            val finalAlarm = if (clearedSnooze.repeatDays.isEmpty() && clearedSnooze.isEnabled && clearedSnooze.explicitTriggerMillis == null) {
+                clearedSnooze.copy(explicitTriggerMillis = clearedSnooze.getNextTriggerMillis())
             } else {
-                alarm
+                clearedSnooze
             }
             try {
                 val refreshed = withContext(ioDispatcher) {
                     repository.saveAlarm(finalAlarm)
+                    scheduler.cancel(finalAlarm.id)
                     if (finalAlarm.isEnabled) {
                         scheduler.schedule(finalAlarm)
-                    } else {
-                        scheduler.cancel(finalAlarm.id)
                     }
                     repository.getAllAlarms()
                 }
@@ -105,7 +105,7 @@ class AlarmViewModel(
                     it.copy(
                         isAddEditDialogOpen = false,
                         editingAlarm = null,
-                        userMessage = if (isEdit) "تم تحديث المنبه بنجاح!" else "تم حفظ المنبه بنجاح!"
+                        userMessage = if (isEdit) "تم تحديث المنبه" else "تم حفظ المنبه"
                     )
                 }
                 updateAlarmsState(refreshed)
@@ -132,10 +132,9 @@ class AlarmViewModel(
             try {
                 val refreshed = withContext(ioDispatcher) {
                     repository.saveAlarm(updated)
+                    scheduler.cancel(alarm.id)
                     if (isEnabled) {
                         scheduler.schedule(updated)
-                    } else {
-                        scheduler.cancel(alarm.id)
                     }
                     repository.getAllAlarms()
                 }
@@ -202,10 +201,12 @@ class AlarmViewModel(
         val uniqueAlarms = alarms.distinctBy { it.id }
         val countdown = computeNextAlarmCountdown(uniqueAlarms)
 
-        // Sum daily pages across all enabled sequential alarms to compute accurate Khatma completion days
+        // Sum daily pages across all enabled sequential alarms (including multi-time daily groups)
         val enabledSequentialPageAlarms = uniqueAlarms.filter { it.isEnabled && it.isSequential && !it.isAyahMode }
         val forecast = if (enabledSequentialPageAlarms.isNotEmpty()) {
-            val totalDailyPages = enabledSequentialPageAlarms.sumOf { it.pageCount }.coerceAtLeast(1)
+            val totalDailyPages = enabledSequentialPageAlarms
+                .sumOf { it.pageCount * it.activeDailySessionsCount }
+                .coerceAtLeast(1)
             QuranStructure.calculateKhatmaForecast(
                 startPage = enabledSequentialPageAlarms.first().startPage,
                 dailyPages = totalDailyPages
@@ -220,7 +221,7 @@ class AlarmViewModel(
             val surahNum = primary.wirdSurahNumber!!
             val totalDailyAyahs = enabledSequentialAyahAlarms
                 .filter { it.wirdSurahNumber == surahNum }
-                .sumOf { it.dailyAyahCount ?: 1 }
+                .sumOf { (it.dailyAyahCount ?: 1) * it.activeDailySessionsCount }
                 .coerceAtLeast(1)
             QuranStructure.calculateSurahWirdForecast(
                 surahNumber = surahNum,
