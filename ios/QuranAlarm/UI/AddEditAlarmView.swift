@@ -247,8 +247,10 @@ public struct AddEditAlarmView: View {
                         }
                     }
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 14)
+                    .padding(.top, 14)
+                    .padding(.bottom, 28)
                 }
+                .accessibilityIdentifier("add_edit_scroll_view")
 
                 bottomBar
             }

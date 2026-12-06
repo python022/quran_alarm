@@ -82,17 +82,17 @@ final class QuranAlarmUITests: XCTestCase {
         XCTAssertTrue(emptyListHeader.waitForExistence(timeout: 5), "Alarm list should return to 0 after deletion")
     }
 
-    private func scrollToElement(_ element: XCUIElement, in app: XCUIApplication, maxSwipes: Int = 6) {
-        let scrollView = app.scrollViews.firstMatch
+    private func scrollToElement(_ element: XCUIElement, in app: XCUIApplication, maxSwipes: Int = 10) {
+        let saveBtn = app.buttons["save_alarm_button"]
         for _ in 0..<maxSwipes {
-            if element.exists && element.isHittable {
+            let aboveBottomBar = !saveBtn.exists || (element.frame.maxY > 0 && element.frame.maxY < saveBtn.frame.minY - 8)
+            if element.exists && element.isHittable && aboveBottomBar {
                 return
             }
-            if scrollView.exists {
-                scrollView.swipeUp()
-            } else {
-                app.swipeUp()
-            }
+            // Drag along the leading edge so wheel pickers in the center never intercept the scroll gesture.
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.78))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.22))
+            start.press(forDuration: 0.02, thenDragTo: end)
         }
     }
 }

@@ -69,7 +69,16 @@ public enum AlarmSoundPresets {
                 ?? bundle.url(forResource: baseName, withExtension: "m4a", subdirectory: "Sounds")
         }
 
-        guard let uri = uriString, let parsed = URL(string: uri) else {
+        guard let uri = uriString else {
+            return nil
+        }
+        if uri.hasPrefix(CustomSoundStorage.customSoundURIScheme) {
+            return CustomSoundStorage.resolveSafeCustomSoundURL(
+                uriString: uri,
+                customSoundsDirOverride: customSoundsDirOverride
+            )
+        }
+        guard let parsed = URL(string: uri) else {
             return nil
         }
         if let scheme = parsed.scheme?.lowercased() {
@@ -95,8 +104,17 @@ public enum AlarmSoundPresets {
         if let baseName = bundledResourceBaseName(for: uriString) {
             return "\(baseName)_28s.caf"
         }
-        guard let uri = uriString,
-              let parsed = URL(string: uri),
+        guard let uri = uriString else {
+            return nil
+        }
+        if uri.hasPrefix(CustomSoundStorage.customSoundURIScheme) {
+            return CustomSoundStorage.notificationSoundFileName(
+                for: uri,
+                customSoundsDirOverride: customSoundsDirOverride,
+                librarySoundsDirOverride: librarySoundsDirOverride
+            )
+        }
+        guard let parsed = URL(string: uri),
               let scheme = parsed.scheme?.lowercased(),
               !blockedSchemes.contains(scheme),
               scheme == "file" else {
